@@ -487,7 +487,8 @@
     jadwal: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>',
     admin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
     kartu: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>',
-    'kartu-guru': '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><circle cx="8" cy="12" r="2"/><path d="M12 10h7M12 14h5"/></svg>'
+    'kartu-guru': '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><circle cx="8" cy="12" r="2"/><path d="M12 10h7M12 14h5"/></svg>',
+    backup: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 11v6c0 1.7 3.6 3 8 3 1.2 0 2.3-.1 3.3-.3"/><path d="m16 18 2 2 4-4"/></svg>'
   };
 
   var VIEW_TITLES = {
@@ -541,6 +542,7 @@
       html += navBtn('admin', 'Panel Admin');
       html += navBtn('kartu', 'Kartu Pelajar');
       html += navBtn('kartu-guru', 'Kartu Guru');
+      html += '<button type="button" class="nav-item nav-item-btn" onclick="bukaModalBackupRestore()">' + NAV_ICONS.backup + '<span>BakUp / Restore</span></button>';
     }
     document.getElementById('sidebarNav').innerHTML = html;
   }
@@ -3094,6 +3096,144 @@
       }
     });
   }
+
+  // ==================== BAKUP / RESTORE ====================
+  var BACKUP_TABLES = ['users', 'pengaturan_sekolah', 'jadwal', 'kelas_jadwal', 'siswa', 'guru', 'absensi_siswa', 'absensi_guru', 'wa_settings', 'wa_logs'];
+
+  function backupProvider() {
+    return localStorage.getItem('absensi_database_provider') || 'supabase';
+  }
+
+  function backupPhysicalTable(logicalTable, provider) {
+    if (logicalTable === 'users') return provider === 'mysql' ? 'users' : 'app_users';
+    return logicalTable;
+  }
+
+  function localStorageBackup() {
+    var result = {};
+    for (var i = 0; i < localStorage.length; i++) {
+      var key = localStorage.key(i);
+      result[key] = localStorage.getItem(key);
+    }
+    return result;
+  }
+
+  window.bukaModalBackupRestore = function () {
+    var modal = document.getElementById('modalBackupRestore');
+    if (modal) modal.classList.add('open');
+  };
+
+  window.buatBackupAplikasi = async function () {
+    if (!sb) {
+      alert('Database belum terhubung.');
+      return;
+    }
+    try {
+      var provider = backupProvider();
+      var tables = {};
+      for (var i = 0; i < BACKUP_TABLES.length; i++) {
+        var logical = BACKUP_TABLES[i];
+        var physical = backupPhysicalTable(logical, provider);
+        var res = await sb.from(physical).select('*').limit(100000);
+        if (res.error) throw new Error((physical + ': ' + (res.error.message || res.error)));
+        tables[logical] = res.data || [];
+      }
+      var payload = {
+        format: 'absen-smart-backup',
+        version: 1,
+        created_at: new Date().toISOString(),
+        provider: provider,
+        localStorage: localStorageBackup(),
+        tables: tables
+      };
+      var blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = 'backup-absen-smart-' + new Date().toISOString().slice(0, 10) + '.json';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+      window.showToast('success', 'Cadangan aplikasi berhasil dibuat.', 'BakUp Selesai');
+    } catch (err) {
+      window.showToast('error', err.message || String(err), 'BakUp Gagal');
+    }
+  };
+
+  function normalizeUsers(rows, targetProvider) {
+    return (rows || []).map(function (row) {
+      var item = Object.assign({}, row);
+      if (targetProvider === 'mysql') {
+        if (item.password === undefined && item.password_hash !== undefined) item.password = item.password_hash;
+        delete item.password_hash;
+      } else {
+        if (item.password_hash === undefined && item.password !== undefined) item.password_hash = item.password;
+        delete item.password;
+      }
+      return item;
+    });
+  }
+
+  async function deleteTableRows(physical) {
+    var res = await sb.from(physical).delete().not('id', 'is', null);
+    if (res.error) throw new Error((physical + ': ' + (res.error.message || res.error)));
+  }
+
+  async function insertTableRows(physical, rows) {
+    if (!rows || !rows.length) return;
+    var chunkSize = 500;
+    for (var i = 0; i < rows.length; i += chunkSize) {
+      var res = await sb.from(physical).insert(rows.slice(i, i + chunkSize));
+      if (res.error) throw new Error((physical + ': ' + (res.error.message || res.error)));
+    }
+  }
+
+  window.restoreBackupAplikasi = async function () {
+    var input = document.getElementById('inputBackupRestore');
+    if (!input || !input.files || !input.files[0]) {
+      alert('Pilih file cadangan JSON terlebih dahulu.');
+      return;
+    }
+    if (!confirm('Restore akan mengganti semua data dan pengaturan aplikasi yang ada. Lanjutkan?')) return;
+    if (!sb) {
+      alert('Database belum terhubung.');
+      return;
+    }
+
+    try {
+      var text = await input.files[0].text();
+      var backup = JSON.parse(text);
+      if (!backup || backup.format !== 'absen-smart-backup' || !backup.tables) throw new Error('Format file cadangan tidak valid.');
+
+      var provider = backupProvider();
+      var deleteOrder = ['wa_logs', 'absensi_siswa', 'absensi_guru', 'kelas_jadwal', 'siswa', 'users', 'guru', 'wa_settings', 'pengaturan_sekolah', 'jadwal'];
+      for (var d = 0; d < deleteOrder.length; d++) {
+        await deleteTableRows(backupPhysicalTable(deleteOrder[d], provider));
+      }
+
+      var insertOrder = ['jadwal', 'pengaturan_sekolah', 'guru', 'users', 'kelas_jadwal', 'siswa', 'wa_settings', 'absensi_siswa', 'absensi_guru', 'wa_logs'];
+      for (var n = 0; n < insertOrder.length; n++) {
+        var logical = insertOrder[n];
+        var physical = backupPhysicalTable(logical, provider);
+        var rows = backup.tables[logical] || [];
+        if (logical === 'users') rows = normalizeUsers(rows, provider);
+        await insertTableRows(physical, rows);
+      }
+
+      if (backup.localStorage && typeof backup.localStorage === 'object') {
+        localStorage.clear();
+        Object.keys(backup.localStorage).forEach(function (key) {
+          localStorage.setItem(key, backup.localStorage[key]);
+        });
+      }
+      closeModal('modalBackupRestore');
+      window.showToast('success', 'Data dan pengaturan berhasil dipulihkan. Halaman akan dimuat ulang.', 'Restore Selesai');
+      setTimeout(function () { location.reload(); }, 1200);
+    } catch (err) {
+      window.showToast('error', err.message || String(err), 'Restore Gagal');
+    }
+  };
 
   // ==================== BOOTSTRAP ====================
   document.addEventListener('DOMContentLoaded', async function () {
