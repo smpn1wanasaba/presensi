@@ -393,8 +393,8 @@
     var cfgKey = (window.APP_CONFIG && window.APP_CONFIG.SUPABASE_ANON_KEY) || '';
     var lsUrl = localStorage.getItem('absensi_supa_url') || '';
     var lsKey = localStorage.getItem('absensi_supa_key') || '';
-    var url = (cfgUrl && cfgUrl.indexOf('GANTI-') === -1) ? cfgUrl : lsUrl;
-    var key = (cfgKey && cfgKey.indexOf('GANTI-') === -1) ? cfgKey : lsKey;
+    var url = lsUrl || ((cfgUrl && cfgUrl.indexOf('GANTI-') === -1) ? cfgUrl : '');
+    var key = lsKey || ((cfgKey && cfgKey.indexOf('GANTI-') === -1) ? cfgKey : '');
     return { url: url.trim(), key: key.trim() };
   }
 
@@ -2599,11 +2599,37 @@
         document.getElementById('supabaseSetupFields').classList.toggle('hidden', mysql);
         document.getElementById('mysqlSetupFields').classList.toggle('hidden', !mysql);
       }
-      providerSelect.addEventListener('change', toggleProviderFields);
+      function fillDatabaseSetupFields() {
+        var creds = getSavedCredentials();
+        var setupUrl = document.getElementById('setupUrl');
+        var setupKey = document.getElementById('setupKey');
+        var mysqlApiUrl = document.getElementById('mysqlApiUrl');
+        if (setupUrl && !setupUrl.value) setupUrl.value = creds.url;
+        if (setupKey && !setupKey.value) setupKey.value = creds.key;
+        if (mysqlApiUrl) mysqlApiUrl.value = localStorage.getItem('absensi_mysql_api') || 'api/mysql.php';
+      }
+      fillDatabaseSetupFields();
+      providerSelect.addEventListener('change', function () {
+        toggleProviderFields();
+        fillDatabaseSetupFields();
+      });
       var savedProvider = localStorage.getItem('absensi_database_provider');
       if (savedProvider) providerSelect.value = savedProvider;
       toggleProviderFields();
     }
+
+    var setupUrl = document.getElementById('setupUrl');
+    var setupKey = document.getElementById('setupKey');
+    var mysqlApiUrl = document.getElementById('mysqlApiUrl');
+    if (setupUrl) setupUrl.addEventListener('input', function () {
+      localStorage.setItem('absensi_supa_url', setupUrl.value.trim());
+    });
+    if (setupKey) setupKey.addEventListener('input', function () {
+      localStorage.setItem('absensi_supa_key', setupKey.value.trim());
+    });
+    if (mysqlApiUrl) mysqlApiUrl.addEventListener('input', function () {
+      localStorage.setItem('absensi_mysql_api', mysqlApiUrl.value.trim() || 'api/mysql.php');
+    });
 
     document.getElementById('formDatabaseSetup').addEventListener('submit', async function (e) {
       e.preventDefault();
@@ -3131,12 +3157,18 @@
     try {
       var provider = backupProvider();
       var tables = {};
-      for (var i = 0; i < BACKUP_TABLES.length; i++) {
-        var logical = BACKUP_TABLES[i];
-        var physical = backupPhysicalTable(logical, provider);
-        var res = await sb.from(physical).select('*').limit(100000);
-        if (res.error) throw new Error((physical + ': ' + (res.error.message || res.error)));
-        tables[logical] = res.data || [];
+      if (provider === 'supabase') {
+        var backupRes = await sb.rpc('rpc_backup_application', { p_admin_id: CURRENT_USER.id });
+        if (backupRes.error) throw backupRes.error;
+        tables = backupRes.data && backupRes.data.tables ? backupRes.data.tables : {};
+      } else {
+        for (var i = 0; i < BACKUP_TABLES.length; i++) {
+          var logical = BACKUP_TABLES[i];
+          var physical = backupPhysicalTable(logical, provider);
+          var res = await sb.from(physical).select('*').limit(100000);
+          if (res.error) throw new Error((physical + ': ' + (res.error.message || res.error)));
+          tables[logical] = res.data || [];
+        }
       }
       var payload = {
         format: 'absen-smart-backup',
@@ -3207,18 +3239,30 @@
       if (!backup || backup.format !== 'absen-smart-backup' || !backup.tables) throw new Error('Format file cadangan tidak valid.');
 
       var provider = backupProvider();
-      var deleteOrder = ['wa_logs', 'absensi_siswa', 'absensi_guru', 'kelas_jadwal', 'siswa', 'users', 'guru', 'wa_settings', 'pengaturan_sekolah', 'jadwal'];
-      for (var d = 0; d < deleteOrder.length; d++) {
-        await deleteTableRows(backupPhysicalTable(deleteOrder[d], provider));
+      if (backup.provider && backup.provider !== provider) {
+        throw new Error('Cadangan dibuat untuk provider ' + backup.provider + ', tetapi aplikasi saat ini menggunakan ' + provider + '.');
       }
+      if (provider === 'supabase') {
+        var restoreRes = await sb.rpc('rpc_restore_application', {
+          p_admin_id: CURRENT_USER.id,
+          p_backup: backup
+        });
+        if (restoreRes.error) throw restoreRes.error;
+        if (restoreRes.data && restoreRes.data.status === 'error') throw new Error(restoreRes.data.message || 'Restore Supabase gagal.');
+      } else {
+      var deleteOrder = ['wa_logs', 'absensi_siswa', 'absensi_guru', 'kelas_jadwal', 'siswa', 'users', 'guru', 'wa_settings', 'pengaturan_sekolah', 'jadwal'];
+        for (var d = 0; d < deleteOrder.length; d++) {
+          await deleteTableRows(backupPhysicalTable(deleteOrder[d], provider));
+        }
 
-      var insertOrder = ['jadwal', 'pengaturan_sekolah', 'guru', 'users', 'kelas_jadwal', 'siswa', 'wa_settings', 'absensi_siswa', 'absensi_guru', 'wa_logs'];
-      for (var n = 0; n < insertOrder.length; n++) {
-        var logical = insertOrder[n];
-        var physical = backupPhysicalTable(logical, provider);
-        var rows = backup.tables[logical] || [];
-        if (logical === 'users') rows = normalizeUsers(rows, provider);
-        await insertTableRows(physical, rows);
+        var insertOrder = ['jadwal', 'pengaturan_sekolah', 'guru', 'users', 'kelas_jadwal', 'siswa', 'wa_settings', 'absensi_siswa', 'absensi_guru', 'wa_logs'];
+        for (var n = 0; n < insertOrder.length; n++) {
+          var logical = insertOrder[n];
+          var physical = backupPhysicalTable(logical, provider);
+          var rows = backup.tables[logical] || [];
+          if (logical === 'users') rows = normalizeUsers(rows, provider);
+          await insertTableRows(physical, rows);
+        }
       }
 
       if (backup.localStorage && typeof backup.localStorage === 'object') {
