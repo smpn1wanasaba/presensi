@@ -3176,7 +3176,7 @@
       }
       var payload = {
         format: 'absen-smart-backup',
-        version: 1,
+        version: 2,
         created_at: new Date().toISOString(),
         provider: provider,
         localStorage: localStorageBackup(),
@@ -3243,18 +3243,18 @@
       if (!backup || backup.format !== 'absen-smart-backup' || !backup.tables) throw new Error('Format file cadangan tidak valid.');
 
       var provider = backupProvider();
-      if (backup.provider && backup.provider !== provider) {
-        throw new Error('Cadangan dibuat untuk provider ' + backup.provider + ', tetapi aplikasi saat ini menggunakan ' + provider + '.');
-      }
       if (provider === 'supabase') {
+        var supabaseBackup = Object.assign({}, backup);
+        supabaseBackup.tables = Object.assign({}, backup.tables);
+        supabaseBackup.tables.users = normalizeUsers(backup.tables.users || [], 'supabase');
         var restoreRes = await sb.rpc('rpc_restore_application', {
           p_admin_id: CURRENT_USER.id,
-          p_backup: backup
+          p_backup: supabaseBackup
         });
         if (restoreRes.error) throw restoreRes.error;
         if (restoreRes.data && restoreRes.data.status === 'error') throw new Error(restoreRes.data.message || 'Restore Supabase gagal.');
       } else {
-      var deleteOrder = ['wa_logs', 'absensi_siswa', 'absensi_guru', 'kelas_jadwal', 'siswa', 'users', 'guru', 'wa_settings', 'pengaturan_sekolah', 'jadwal'];
+        var deleteOrder = ['wa_logs', 'absensi_siswa', 'absensi_guru', 'kelas_jadwal', 'siswa', 'users', 'guru', 'wa_settings', 'pengaturan_sekolah', 'jadwal'];
         for (var d = 0; d < deleteOrder.length; d++) {
           await deleteTableRows(backupPhysicalTable(deleteOrder[d], provider));
         }
