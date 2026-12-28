@@ -516,8 +516,10 @@ tbody tr:hover td { background: var(--bg-subtle); }
   padding: 9px 14px;
   display: flex;
   align-items: center;
+  justify-content: flex-start;
   gap: 10px;
   position: relative;
+  text-align: left;
 }
 
 .idcard-logo {
@@ -536,7 +538,7 @@ tbody tr:hover td { background: var(--bg-subtle); }
 }
 .idcard-logo img { width: 100%; height: 100%; object-fit: cover; }
 
-.idcard-head-text { min-width: 0; flex: 1; }
+.idcard-head-text { min-width: 0; flex: 1; text-align: left; }
 .idcard-head-title {
   font-size: 11px;
   font-weight: 800;
@@ -735,18 +737,72 @@ tbody tr:hover td { background: var(--bg-subtle); }
   .print-letterhead { display: flex !important; }
   .print-sign-grid { display: grid !important; }
   .idcard-grid {
-    display: grid !important;
-    grid-template-columns: repeat(2, 85.6mm) !important;
-    gap: 5mm !important;
-    justify-content: center !important;
+    display: block !important;
+    text-align: center !important;
+    font-size: 0 !important;
   }
   .idcard {
+    display: inline-flex !important;
+    vertical-align: top !important;
     width: 85.6mm !important;
     height: 54mm !important;
+    box-sizing: border-box !important;
+    flex: none !important;
     max-width: none !important;
     border-radius: 3mm !important;
     box-shadow: none !important;
     border: 0.4mm dashed #64748b !important;
+    margin: 2.5mm !important;
+    overflow: hidden !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
+  .idcard-head {
+    flex: 0 0 auto !important;
+    gap: 2mm !important;
+    padding: 1.5mm 3mm !important;
+  }
+  .idcard-logo {
+    width: 8mm !important;
+    height: 8mm !important;
+  }
+  .idcard-head-title { font-size: 7pt !important; }
+  .idcard-head-school { font-size: 8pt !important; }
+  .idcard-head-year { font-size: 6.5pt !important; }
+  .idcard-body {
+    flex: 1 1 auto !important;
+    min-height: 0 !important;
+    grid-template-columns: 20mm minmax(0, 1fr) 21mm !important;
+    gap: 2mm !important;
+    padding: 1.5mm 3mm !important;
+  }
+  .idcard-photo {
+    width: 20mm !important;
+    height: 25mm !important;
+  }
+  .idcard-name { font-size: 8pt !important; }
+  .idcard-row { font-size: 6.5pt !important; }
+  .idcard-kelas-pill { font-size: 6.5pt !important; }
+  .idcard-qr-wrap {
+    width: 21mm !important;
+    padding: 0.5mm !important;
+  }
+  .idcard-qr-box,
+  .idcard-qr-box svg {
+    width: 18mm !important;
+    height: 18mm !important;
+  }
+  .idcard-token-mini { font-size: 5pt !important; }
+  .idcard-foot {
+    flex: 0 0 auto !important;
+    min-height: 6mm !important;
+    padding: 1mm 3mm !important;
+    gap: 2mm !important;
+  }
+  .idcard-foot-note { font-size: 6pt !important; }
+  .idcard-bc-mini {
+    width: 32mm !important;
+    height: 5mm !important;
   }
   table { font-size: 11px !important; }
   th, td { padding: 6px 8px !important; border: 1px solid #cbd5e1 !important; color: #000 !important; }
