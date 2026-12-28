@@ -393,8 +393,10 @@
     var cfgKey = (window.APP_CONFIG && window.APP_CONFIG.SUPABASE_ANON_KEY) || '';
     var lsUrl = localStorage.getItem('absensi_supa_url') || '';
     var lsKey = localStorage.getItem('absensi_supa_key') || '';
-    var url = lsUrl || ((cfgUrl && cfgUrl.indexOf('GANTI-') === -1) ? cfgUrl : '');
-    var key = lsKey || ((cfgKey && cfgKey.indexOf('GANTI-') === -1) ? cfgKey : '');
+    var validCfgUrl = cfgUrl && cfgUrl.indexOf('GANTI-') === -1 ? cfgUrl : '';
+    var validCfgKey = cfgKey && cfgKey.indexOf('GANTI-') === -1 ? cfgKey : '';
+    var url = validCfgUrl || lsUrl;
+    var key = validCfgKey || lsKey;
     return { url: url.trim(), key: key.trim() };
   }
 
@@ -407,6 +409,8 @@
     }
     var creds = getSavedCredentials();
     if (!creds.url || !creds.key) return false;
+    localStorage.setItem('absensi_supa_url', creds.url);
+    localStorage.setItem('absensi_supa_key', creds.key);
     sb = window.supabase.createClient(creds.url, creds.key);
     return true;
   }
@@ -2484,8 +2488,8 @@
             '<div class="idcard-row idcard-row-account">Akun Belajar : <strong>' + akunBelajarHtml + '</strong></div>' +
           '</div>' +
           '<div class="idcard-qr-wrap">' +
-            '<div class="idcard-qr-box" data-token="' + esc(s.barcode_token) + '"></div>' +
-            '<div class="idcard-token-mini">' + esc(s.barcode_token) + '</div>' +
+            '<div class="idcard-qr-box" data-token="' + esc(s.nisn) + '"></div>' +
+            '<div class="idcard-token-mini">' + esc(s.nisn) + '</div>' +
           '</div>' +
         '</div>' +
         '<div class="idcard-foot">' +
@@ -2496,7 +2500,7 @@
     }).join('');
 
     grid.querySelectorAll('.idcard-qr-box').forEach(function (el) {
-      OfflineCodes.renderQR(el, el.getAttribute('data-token'), 66);
+      OfflineCodes.renderQR(el, el.getAttribute('data-token'), 76);
     });
     grid.querySelectorAll('.idcard-bc-mini').forEach(function (el) {
       OfflineCodes.renderBarcode128(el, el.getAttribute('data-token'), 20);
@@ -2578,7 +2582,7 @@
 
     grid.querySelectorAll('.idcard-qr-box').forEach(function (el) {
       var token = el.getAttribute('data-token') || '';
-      if (token && window.OfflineCodes) window.OfflineCodes.renderQR(el, token, 66);
+      if (token && window.OfflineCodes) window.OfflineCodes.renderQR(el, token, 76);
     });
     grid.querySelectorAll('.idcard-bc-mini').forEach(function (el) {
       if (window.OfflineCodes) window.OfflineCodes.renderBarcode128(el, el.getAttribute('data-token') || '', 20);
