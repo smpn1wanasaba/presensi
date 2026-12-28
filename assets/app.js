@@ -409,14 +409,14 @@
     if (sessionDatabaseProvider === 'mysql' || sessionDatabaseProvider === 'supabase') {
       return sessionDatabaseProvider;
     }
-    var supabaseDefaultMigration = 'absensi_default_supabase_v2';
-    if (!localStorage.getItem(supabaseDefaultMigration)) {
-      localStorage.setItem('absensi_database_provider', 'supabase');
-      localStorage.setItem(supabaseDefaultMigration, '1');
+    var mysqlDefaultMigration = 'absensi_default_mysql_v3';
+    if (!localStorage.getItem(mysqlDefaultMigration)) {
+      localStorage.setItem('absensi_database_provider', 'mysql');
+      localStorage.setItem(mysqlDefaultMigration, '1');
     }
     var provider = localStorage.getItem('absensi_database_provider');
     if (provider !== 'mysql' && provider !== 'supabase') {
-      provider = 'supabase';
+      provider = 'mysql';
       localStorage.setItem('absensi_database_provider', provider);
     }
     return provider;
@@ -1080,11 +1080,11 @@
       var res = await sb.rpc('rpc_absen_siswa', { p_token: token, p_mode: scanMode });
       if (res.error) throw res.error;
       var data = res.data;
-      if (scanMode === 'masuk' && data && data.siswa && data.siswa.nisn) {
+      if (data.status === 'success' && scanMode === 'masuk' && data.siswa && data.siswa.nisn) {
         await applyStatusScanSiswa(data.siswa.nisn, selectedStatus);
       }
       var msgText = data.message || '';
-      if (scanMode === 'masuk' && selectedStatus !== 'Hadir') msgText += ' • Status manual: ' + selectedStatus;
+      if (data.status === 'success' && scanMode === 'masuk' && selectedStatus !== 'Hadir') msgText += ' • Status manual: ' + selectedStatus;
       if (data.status === 'success' && data.wa) {
         if (data.wa.wa_status === 'queued') msgText += ' • 📲 WA Fonnte dikirim ke ' + (data.wa.phone || 'ortu');
         else if (data.wa.wa_status === 'skipped_no_phone') msgText += ' • (No. WA ortu belum diisi)';
@@ -1136,9 +1136,8 @@
     var row = (rowsRes.data || []).find(function (r) {
       return r.siswa && String(r.siswa.nisn) === String(nisn);
     });
-    if (!row) return;
-    var patch = { keterangan: status };
-    if (status !== 'Hadir') patch.status = status;
+    if (!row) throw new Error('Catatan scan masuk siswa hari ini tidak ditemukan.');
+    var patch = { status: status, keterangan: status };
     var updateRes = await sb.from('absensi_siswa').update(patch).eq('id', row.id);
     if (updateRes.error) throw updateRes.error;
   }
@@ -1393,9 +1392,15 @@
     tb.innerHTML = cacheLapGuru.map(function (r) {
       var g = r.guru || {};
       var bCls = r.status === 'Terlambat' ? 'badge-warning' : (r.status === 'Dinas Luar' ? 'badge-info' : 'badge-success');
-      var peta = (r.lat_masuk && r.lng_masuk)
-        ? ('<strong>' + r.jarak_masuk + ' m</strong><br><a class="no-print" href="https://maps.google.com/?q=' + encodeURIComponent(r.lat_masuk + ',' + r.lng_masuk) + '" target="_blank" style="font-size:12px;font-weight:600;">📍 Peta</a>')
-        : '-';
+      var peta = [];
+      ['masuk', 'pulang'].forEach(function (mode) {
+        var lat = r['lat_' + mode];
+        var lng = r['lng_' + mode];
+        if (lat === null || lat === undefined || lng === null || lng === undefined) return;
+        var distance = r['jarak_' + mode];
+        peta.push('<div><strong>' + (mode === 'masuk' ? 'Masuk' : 'Pulang') + (distance !== null && distance !== undefined ? ': ' + esc(distance) + ' m' : '') + '</strong><br><a class="no-print" href="https://maps.google.com/?q=' + encodeURIComponent(lat + ',' + lng) + '" target="_blank" rel="noopener" style="font-size:12px;font-weight:600;">📍 Peta</a></div>');
+      });
+      peta = peta.length ? peta.join('') : '-';
       var fotos = '<div style="display:flex;gap:6px;">';
       if (r.foto_masuk) fotos += '<img class="thumb" src="' + esc(r.foto_masuk) + '" alt="Masuk" onclick="openFotoModal(this.src, \'Selfie Masuk — ' + esc(g.nama) + '\')">';
       if (r.foto_pulang) fotos += '<img class="thumb" src="' + esc(r.foto_pulang) + '" alt="Pulang" onclick="openFotoModal(this.src, \'Selfie Pulang — ' + esc(g.nama) + '\')">';
@@ -2105,10 +2110,10 @@
       var d1 = document.getElementById('lapGuruDari').value || todayISO();
       var d2 = document.getElementById('lapGuruSampai').value || todayISO();
       filename = 'laporan_guru_' + d1 + '_sd_' + d2 + '.csv';
-      lines.push(csvRow(['Tanggal', 'NIP', 'Nama Guru', 'Jabatan', 'Jadwal', 'Masuk', 'Pulang', 'Jarak Masuk (m)', 'Status', 'Keterangan']));
+      lines.push(csvRow(['Tanggal', 'NIP', 'Nama Guru', 'Jabatan', 'Jadwal', 'Masuk', 'Pulang', 'Jarak Masuk (m)', 'Jarak Pulang (m)', 'Status', 'Keterangan']));
       cacheLapGuru.forEach(function (r) {
         var g = r.guru || {};
-        lines.push(csvRow([r.tanggal, g.nip, g.nama, g.jabatan, r.jadwal_nama || '', r.waktu_masuk || '', r.waktu_pulang || '', r.jarak_masuk || '', r.status, r.keterangan || '']));
+        lines.push(csvRow([r.tanggal, g.nip, g.nama, g.jabatan, r.jadwal_nama || '', r.waktu_masuk || '', r.waktu_pulang || '', r.jarak_masuk || '', r.jarak_pulang || '', r.status, r.keterangan || '']));
       });
       var blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
       var url = URL.createObjectURL(blob);
