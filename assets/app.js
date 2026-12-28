@@ -405,6 +405,11 @@
     if (sessionDatabaseProvider === 'mysql' || sessionDatabaseProvider === 'supabase') {
       return sessionDatabaseProvider;
     }
+    var supabaseDefaultMigration = 'absensi_default_supabase_v2';
+    if (!localStorage.getItem(supabaseDefaultMigration)) {
+      localStorage.setItem('absensi_database_provider', 'supabase');
+      localStorage.setItem(supabaseDefaultMigration, '1');
+    }
     var provider = localStorage.getItem('absensi_database_provider');
     if (provider !== 'mysql' && provider !== 'supabase') {
       provider = 'supabase';
