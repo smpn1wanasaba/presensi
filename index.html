@@ -48,6 +48,13 @@
               <option value="mysql">MySQL XAMPP (lokal)</option>
             </select>
           </div>
+          <div class="form-group">
+            <label style="display:flex; align-items:flex-start; gap:8px; cursor:pointer;">
+              <input type="checkbox" id="databaseProviderDefault" checked style="width:16px; height:16px; margin-top:3px;">
+              <span>Jadikan database terpilih sebagai default saat aplikasi dibuka kembali</span>
+            </label>
+            <small style="display:block; color:var(--text-muted); margin-top:4px;">Jika tidak dicentang, pilihan ini hanya digunakan sampai halaman dimuat ulang.</small>
+          </div>
 
           <div id="supabaseSetupFields">
             <div class="form-group">
@@ -84,7 +91,7 @@
     <div class="login-shell">
       <div class="login-hero">
         <div>
-          <div class="hero-eyebrow"><span class="dot-live"></span> Absen Smart v2.0 • Supabase Cloud</div>
+          <div id="loginDatabaseStatus" class="hero-eyebrow"><span class="dot-live"></span> Absen Smart v2.0 • Database aktif</div>
           <h1 id="loginSchoolName" style="font-size:26px; font-weight:800; line-height:1.25; margin-top:10px;">Absen Smart Sekolah</h1>
           <p style="font-size:14px; color:rgba(255,255,255,0.82); margin-top:8px;">
             Sistem presensi digital modern dengan multi-jadwal berbeda per hari, kartu pelajar landscape berfoto, laporan resmi terpisah, serta notifikasi WA Fonnte real-time.
@@ -97,7 +104,7 @@
           </ul>
         </div>
         <div id="loginHeroMeta" style="font-size:12px; color:rgba(255,255,255,0.72); border-top:1px solid rgba(255,255,255,0.16); padding-top:14px;">
-          Menghubungkan ke server Supabase...
+          Memuat informasi sekolah...
         </div>
       </div>
 
@@ -1243,7 +1250,7 @@
       </div>
       <div class="modal-body">
         <p style="font-size:13.5px; color:var(--text-muted); margin-bottom:14px;">
-          Format header CSV: <code>NISN,Nama,Kelas,NoHP,AkunBelajar</code>. Pemisah koma, titik-koma, atau tab didukung. QR kartu menggunakan NISN, sedangkan token Barcode unik akan dibuat otomatis.
+          Format header CSV: <code>NISN,Nama,Kelas,NoHP,AkunBelajar</code>. Pemisah koma, titik-koma, atau tab didukung. QR dan Barcode kartu menggunakan token unik siswa yang dibuat otomatis.
         </p>
         <div class="form-group">
           <label for="fileCsvSiswa">Pilih File CSV</label>
@@ -1330,14 +1337,14 @@
       </div>
       <div class="modal-body">
         <div class="alert alert-info" style="font-size:12.5px;">
-          Cadangan berisi semua tabel data aplikasi, pengaturan database, pengaturan sekolah/WA, dan pengaturan aplikasi tersimpan. File dapat dipindahkan antara MySQL dan Supabase. File foto unggahan direferensikan melalui URL yang tersimpan dalam data.
+          Cadangan berisi data aplikasi dan pengaturan, tetapi tidak menyertakan akun atau password. Restore dapat dilakukan ke database lain; akun yang sudah ada di database tujuan tetap dipertahankan.
         </div>
         <div class="card" style="margin-bottom:14px;">
           <div class="card-header"><div><div class="card-title">Buat Cadangan</div><div class="card-subtitle">Unduh seluruh data dan pengaturan ke satu file JSON.</div></div></div>
           <button type="button" class="btn btn-supa" onclick="buatBackupAplikasi()">⬇️ Download BakUp</button>
         </div>
         <div class="card">
-          <div class="card-header"><div><div class="card-title">Restore Cadangan</div><div class="card-subtitle">Pilih file .json dari MySQL atau Supabase. Data yang ada akan diganti.</div></div></div>
+          <div class="card-header"><div><div class="card-title">Restore Cadangan</div><div class="card-subtitle">Pilih file .json hasil backup. Data yang ada akan diganti.</div></div></div>
           <div class="form-group">
             <label for="inputBackupRestore">File Cadangan JSON</label>
             <input type="file" id="inputBackupRestore" class="form-control" accept=".json,application/json">
