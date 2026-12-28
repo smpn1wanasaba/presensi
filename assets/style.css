@@ -560,7 +560,7 @@ tbody tr:hover td { background: var(--bg-subtle); }
   flex: 1;
   padding: 10px 14px 6px;
   display: grid;
-  grid-template-columns: 74px 1fr 78px;
+  grid-template-columns: 74px 1fr 86px;
   gap: 11px;
   align-items: center;
   background: radial-gradient(circle at bottom right, var(--card-soft), #ffffff 65%);
@@ -635,9 +635,20 @@ tbody tr:hover td { background: var(--bg-subtle); }
   background: #ffffff;
   border: 1px solid #e2e8f0;
   border-radius: 9px;
+  width: 86px;
   padding: 4px;
+  box-sizing: border-box;
 }
-.idcard-qr-box { display: flex; justify-content: center; }
+.idcard-qr-box {
+  display: flex;
+  justify-content: center;
+  width: 76px;
+  height: 76px;
+}
+.idcard-qr-box svg {
+  width: 76px !important;
+  height: 76px !important;
+}
 .idcard-token-mini {
   font-family: ui-monospace, monospace;
   font-size: 8.2px;
