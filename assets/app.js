@@ -16,6 +16,7 @@
   var html5GuruScanner = null;
   var jedaScan = false;
   var jedaScanGuru = false;
+  var prosesScanGuru = false;
   var guruStream = null;
   var gpsWatchId = null;
   var guruLat = null;
@@ -852,8 +853,16 @@
   async function kirimTokenGuru(nip) {
     var normalizedNip = String(nip || '').trim();
     if (!normalizedNip) return;
+    if (prosesScanGuru) {
+      showNotif('notifScanGuru', 'warning', 'Scan sebelumnya masih diproses. Tunggu hingga selesai.');
+      return;
+    }
+    prosesScanGuru = true;
     var scanMode = modeScanGuru;
     var selectedStatus = scanMode === 'masuk' ? getSelectedStatus('statusScanGuru') : 'Hadir';
+    var scanSoundPlayed = false;
+    var scanAccepted = false;
+    showNotif('notifScanGuru', 'warning', 'Barcode guru terbaca. Sedang menyimpan kehadiran...');
     try {
       var res = await sb.rpc('rpc_absen_guru_barcode', {
         p_nip: normalizedNip,
@@ -862,6 +871,9 @@
       if (res.error) throw res.error;
       var result = res.data || {};
       var message = result.message || 'Absensi barcode guru diproses.';
+      scanAccepted = result.status === 'success';
+      playScanSound(result.status === 'success' ? 'success' : 'failed');
+      scanSoundPlayed = true;
       if (result.status === 'success') {
         if (scanMode === 'masuk') {
           if (selectedStatus !== 'Hadir') {
@@ -879,9 +891,14 @@
       showNotif('notifScanGuru', result.status || 'error', message);
       window.showToast(result.status || 'error', message, result.status === 'success' ? 'Kehadiran Tercatat' : 'Scan Guru');
     } catch (err) {
-      var errorMessage = 'Gagal memproses barcode guru: ' + (err.message || err);
+      var errorMessage = scanAccepted
+        ? 'Kehadiran guru sudah tercatat, tetapi proses lanjutan gagal: ' + (err.message || err)
+        : 'Gagal memproses barcode guru: ' + (err.message || err);
       showNotif('notifScanGuru', 'error', errorMessage);
       window.showToast('error', errorMessage);
+      if (!scanSoundPlayed) playScanSound('failed');
+    } finally {
+      prosesScanGuru = false;
     }
   }
 
@@ -896,14 +913,23 @@
     }
     input.focus();
 
-    if (typeof Html5QrcodeScanner !== 'undefined' && !html5GuruScanner) {
-      html5GuruScanner = new Html5QrcodeScanner('readerGuruBarcode', { fps: 10, qrbox: { width: 240, height: 180 } }, false);
-      html5GuruScanner.render(function (decodedText) {
-        if (jedaScanGuru) return;
-        jedaScanGuru = true;
-        kirimTokenGuru(decodedText);
-        setTimeout(function () { jedaScanGuru = false; }, 2200);
-      });
+    if (typeof Html5QrcodeScanner === 'undefined') {
+      showNotif('notifScanGuru', 'error', 'Modul kamera scanner tidak termuat. Gunakan scanner USB atau ketik NIP/NIK secara manual.');
+    } else if (!html5GuruScanner) {
+      try {
+        html5GuruScanner = new Html5QrcodeScanner('readerGuruBarcode', { fps: 10, qrbox: { width: 240, height: 180 } }, false);
+        html5GuruScanner.render(function (decodedText) {
+          if (jedaScanGuru) return;
+          jedaScanGuru = true;
+          kirimTokenGuru(decodedText);
+          setTimeout(function () { jedaScanGuru = false; }, 2200);
+        });
+      } catch (err) {
+        html5GuruScanner = null;
+        var scannerError = 'Kamera scanner guru gagal dimulai: ' + (err.message || err);
+        showNotif('notifScanGuru', 'error', scannerError);
+        window.showToast('error', scannerError);
+      }
     }
   }
 
