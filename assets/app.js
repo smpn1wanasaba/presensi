@@ -2,6 +2,7 @@
   'use strict';
 
   var sb = null;
+  var sessionDatabaseProvider = null;
   var APP_SETTING = null;
   var CURRENT_USER = null;
   var STORAGE_BUCKET = (window.APP_CONFIG && window.APP_CONFIG.STORAGE_BUCKET) || 'selfie-absensi';
@@ -400,8 +401,33 @@
     return { url: url.trim(), key: key.trim() };
   }
 
+  function getDatabaseProvider() {
+    if (sessionDatabaseProvider === 'mysql' || sessionDatabaseProvider === 'supabase') {
+      return sessionDatabaseProvider;
+    }
+    var provider = localStorage.getItem('absensi_database_provider');
+    if (provider !== 'mysql' && provider !== 'supabase') {
+      provider = 'supabase';
+      localStorage.setItem('absensi_database_provider', provider);
+    }
+    return provider;
+  }
+
+  function updateDatabaseProviderStatus() {
+    var provider = getDatabaseProvider();
+    var providerLabel = provider === 'mysql' ? 'MySQL XAMPP' : 'Supabase Cloud';
+    var loginStatus = document.getElementById('loginDatabaseStatus');
+    if (loginStatus) {
+      loginStatus.innerHTML = '<span class="dot-live"></span> Absen Smart v2.0 • ' + providerLabel;
+    }
+    var sidebarStatus = document.getElementById('sideDatabaseStatus');
+    if (sidebarStatus) {
+      sidebarStatus.innerHTML = '<span class="dot-live"></span> v2.0 • ' + (provider === 'mysql' ? 'MySQL XAMPP' : 'Supabase');
+    }
+  }
+
   function initSupabaseClient() {
-    var provider = localStorage.getItem('absensi_database_provider') || 'supabase';
+    var provider = getDatabaseProvider();
     if (provider === 'mysql') {
       var mysqlUrl = localStorage.getItem('absensi_mysql_api') || 'api/mysql.php';
       sb = window.createMysqlClient(mysqlUrl);
@@ -511,12 +537,7 @@
   function renderSidebar(activeView) {
     if (!CURRENT_USER) return;
     document.getElementById('sideSchoolName').textContent = (APP_SETTING && APP_SETTING.nama_sekolah) || 'Absen Smart';
-    var databaseProvider = localStorage.getItem('absensi_database_provider') || 'supabase';
-    var databaseLabel = databaseProvider === 'mysql' ? 'MySQL XAMPP' : 'Supabase';
-    var databaseStatus = document.getElementById('sideDatabaseStatus');
-    if (databaseStatus) {
-      databaseStatus.innerHTML = '<span class="dot-live"></span> v2.0 • ' + esc(databaseLabel);
-    }
+    updateDatabaseProviderStatus();
     if (APP_SETTING && APP_SETTING.logo_url) {
       document.getElementById('sideLogoWrap').innerHTML = '<img src="' + esc(APP_SETTING.logo_url) + '" alt="Logo" style="width:100%;height:100%;object-fit:cover;">';
     }
@@ -2459,6 +2480,7 @@
     }
 
     grid.innerHTML = list.map(function (s) {
+      var attendanceToken = String(s.barcode_token || s.nisn || '').trim();
       var fotoInner = s.foto_url
         ? '<img src="' + esc(s.foto_url) + '" alt="Foto ' + esc(s.nama) + '">'
         : esc(getInitials(s.nama));
@@ -2488,8 +2510,8 @@
             '<div class="idcard-row idcard-row-account">Akun Belajar : <strong>' + akunBelajarHtml + '</strong></div>' +
           '</div>' +
           '<div class="idcard-qr-wrap">' +
-            '<div class="idcard-qr-box" data-token="' + esc(s.nisn) + '"></div>' +
-            '<div class="idcard-token-mini">' + esc(s.nisn) + '</div>' +
+              '<div class="idcard-qr-box" data-token="' + esc(attendanceToken) + '"></div>' +
+              '<div class="idcard-token-mini">' + esc(attendanceToken) + '</div>' +
           '</div>' +
         '</div>' +
         '<div class="idcard-foot">' +
@@ -2500,7 +2522,8 @@
     }).join('');
 
     grid.querySelectorAll('.idcard-qr-box').forEach(function (el) {
-      OfflineCodes.renderQR(el, el.getAttribute('data-token'), 76);
+      var token = el.getAttribute('data-token') || '';
+      if (token) OfflineCodes.renderQR(el, token, 76);
     });
     grid.querySelectorAll('.idcard-bc-mini').forEach(function (el) {
       OfflineCodes.renderBarcode128(el, el.getAttribute('data-token'), 20);
@@ -2591,6 +2614,7 @@
 
   // ==================== EVENT LISTENERS ====================
   function bindEvents() {
+    updateDatabaseProviderStatus();
     document.getElementById('btnTogglePass').addEventListener('click', function () {
       var inp = document.getElementById('loginPassword');
       inp.type = inp.type === 'password' ? 'text' : 'password';
@@ -2617,8 +2641,7 @@
         toggleProviderFields();
         fillDatabaseSetupFields();
       });
-      var savedProvider = localStorage.getItem('absensi_database_provider');
-      if (savedProvider) providerSelect.value = savedProvider;
+      providerSelect.value = getDatabaseProvider();
       toggleProviderFields();
     }
 
@@ -2638,7 +2661,19 @@
     document.getElementById('formDatabaseSetup').addEventListener('submit', async function (e) {
       e.preventDefault();
       var provider = document.getElementById('databaseProvider').value;
-      localStorage.setItem('absensi_database_provider', provider);
+      var previousProvider = getDatabaseProvider();
+      if (previousProvider !== provider) {
+        localStorage.removeItem('absensi_supa_user');
+        CURRENT_USER = null;
+      }
+      var rememberProvider = document.getElementById('databaseProviderDefault').checked;
+      if (rememberProvider) {
+        sessionDatabaseProvider = null;
+        localStorage.setItem('absensi_database_provider', provider);
+      } else {
+        sessionDatabaseProvider = provider;
+      }
+      updateDatabaseProviderStatus();
       if (provider === 'mysql') {
         localStorage.setItem('absensi_mysql_api', document.getElementById('mysqlApiUrl').value.trim() || 'api/mysql.php');
       } else {
@@ -3128,24 +3163,33 @@
   }
 
   // ==================== BAKUP / RESTORE ====================
-  var BACKUP_TABLES = ['users', 'pengaturan_sekolah', 'jadwal', 'kelas_jadwal', 'siswa', 'guru', 'absensi_siswa', 'absensi_guru', 'wa_settings', 'wa_logs'];
+  var BACKUP_TABLES = ['pengaturan_sekolah', 'jadwal', 'kelas_jadwal', 'siswa', 'guru', 'absensi_siswa', 'absensi_guru', 'wa_settings', 'wa_logs'];
 
   function backupProvider() {
-    return localStorage.getItem('absensi_database_provider') || 'supabase';
-  }
-
-  function backupPhysicalTable(logicalTable, provider) {
-    if (logicalTable === 'users') return provider === 'mysql' ? 'users' : 'app_users';
-    return logicalTable;
+    return getDatabaseProvider();
   }
 
   function localStorageBackup() {
     var result = {};
     for (var i = 0; i < localStorage.length; i++) {
       var key = localStorage.key(i);
-      result[key] = localStorage.getItem(key);
+      if (key === 'absensi_theme' || key.indexOf('absensi_scan_sound_') === 0) {
+        result[key] = localStorage.getItem(key);
+      }
     }
     return result;
+  }
+
+  function removeBackupCredentials(tables) {
+    if (!tables || typeof tables !== 'object') return;
+    delete tables.users;
+    if (Array.isArray(tables.guru)) {
+      tables.guru = tables.guru.map(function (row) {
+        var teacher = Object.assign({}, row);
+        delete teacher.password;
+        return teacher;
+      });
+    }
   }
 
   window.bukaModalBackupRestore = function () {
@@ -3168,15 +3212,15 @@
       } else {
         for (var i = 0; i < BACKUP_TABLES.length; i++) {
           var logical = BACKUP_TABLES[i];
-          var physical = backupPhysicalTable(logical, provider);
-          var res = await sb.from(physical).select('*').limit(100000);
-          if (res.error) throw new Error((physical + ': ' + (res.error.message || res.error)));
+          var res = await sb.from(logical).select('*').limit(100000);
+          if (res.error) throw new Error((logical + ': ' + (res.error.message || res.error)));
           tables[logical] = res.data || [];
         }
       }
+      removeBackupCredentials(tables);
       var payload = {
         format: 'absen-smart-backup',
-        version: 2,
+        version: 1,
         created_at: new Date().toISOString(),
         provider: provider,
         localStorage: localStorageBackup(),
@@ -3196,20 +3240,6 @@
       window.showToast('error', err.message || String(err), 'BakUp Gagal');
     }
   };
-
-  function normalizeUsers(rows, targetProvider) {
-    return (rows || []).map(function (row) {
-      var item = Object.assign({}, row);
-      if (targetProvider === 'mysql') {
-        if (item.password === undefined && item.password_hash !== undefined) item.password = item.password_hash;
-        delete item.password_hash;
-      } else {
-        if (item.password_hash === undefined && item.password !== undefined) item.password_hash = item.password;
-        delete item.password;
-      }
-      return item;
-    });
-  }
 
   async function deleteTableRows(physical) {
     var res = await sb.from(physical).delete().not('id', 'is', null);
@@ -3241,38 +3271,50 @@
       var text = await input.files[0].text();
       var backup = JSON.parse(text);
       if (!backup || backup.format !== 'absen-smart-backup' || !backup.tables) throw new Error('Format file cadangan tidak valid.');
+      removeBackupCredentials(backup.tables);
 
       var provider = backupProvider();
       if (provider === 'supabase') {
-        var supabaseBackup = Object.assign({}, backup);
-        supabaseBackup.tables = Object.assign({}, backup.tables);
-        supabaseBackup.tables.users = normalizeUsers(backup.tables.users || [], 'supabase');
         var restoreRes = await sb.rpc('rpc_restore_application', {
           p_admin_id: CURRENT_USER.id,
-          p_backup: supabaseBackup
+          p_backup: backup
         });
         if (restoreRes.error) throw restoreRes.error;
         if (restoreRes.data && restoreRes.data.status === 'error') throw new Error(restoreRes.data.message || 'Restore Supabase gagal.');
       } else {
-        var deleteOrder = ['wa_logs', 'absensi_siswa', 'absensi_guru', 'kelas_jadwal', 'siswa', 'users', 'guru', 'wa_settings', 'pengaturan_sekolah', 'jadwal'];
+        var existingGuruPasswords = {};
+        var guruPasswordsRes = await sb.from('guru').select('nip,password').limit(100000);
+        if (guruPasswordsRes.error) throw new Error('guru: ' + (guruPasswordsRes.error.message || guruPasswordsRes.error));
+        (guruPasswordsRes.data || []).forEach(function (guru) {
+          if (guru.nip) existingGuruPasswords[guru.nip] = guru.password;
+        });
+        var deleteOrder = ['wa_logs', 'absensi_siswa', 'absensi_guru', 'kelas_jadwal', 'siswa', 'guru', 'wa_settings', 'pengaturan_sekolah', 'jadwal'];
         for (var d = 0; d < deleteOrder.length; d++) {
-          await deleteTableRows(backupPhysicalTable(deleteOrder[d], provider));
+          await deleteTableRows(deleteOrder[d]);
         }
 
-        var insertOrder = ['jadwal', 'pengaturan_sekolah', 'guru', 'users', 'kelas_jadwal', 'siswa', 'wa_settings', 'absensi_siswa', 'absensi_guru', 'wa_logs'];
+        var insertOrder = ['jadwal', 'pengaturan_sekolah', 'guru', 'kelas_jadwal', 'siswa', 'wa_settings', 'absensi_siswa', 'absensi_guru', 'wa_logs'];
         for (var n = 0; n < insertOrder.length; n++) {
           var logical = insertOrder[n];
-          var physical = backupPhysicalTable(logical, provider);
           var rows = backup.tables[logical] || [];
-          if (logical === 'users') rows = normalizeUsers(rows, provider);
-          await insertTableRows(physical, rows);
+          if (logical === 'guru') {
+            rows = rows.map(function (row) {
+              var teacher = Object.assign({}, row);
+              teacher.password = teacher.nip && Object.prototype.hasOwnProperty.call(existingGuruPasswords, teacher.nip)
+                ? existingGuruPasswords[teacher.nip]
+                : '';
+              return teacher;
+            });
+          }
+          await insertTableRows(logical, rows);
         }
       }
 
       if (backup.localStorage && typeof backup.localStorage === 'object') {
-        localStorage.clear();
         Object.keys(backup.localStorage).forEach(function (key) {
-          localStorage.setItem(key, backup.localStorage[key]);
+          if (key === 'absensi_theme' || key.indexOf('absensi_scan_sound_') === 0) {
+            localStorage.setItem(key, backup.localStorage[key]);
+          }
         });
       }
       closeModal('modalBackupRestore');
