@@ -4,6 +4,7 @@
   var sb = null;
   var sessionDatabaseProvider = null;
   var APP_SETTING = null;
+  var MORNING_CUTOFF = '07:00';
   var CURRENT_USER = null;
   var STORAGE_BUCKET = (window.APP_CONFIG && window.APP_CONFIG.STORAGE_BUCKET) || 'selfie-absensi';
   var FOTO_BUCKET = (window.APP_CONFIG && window.APP_CONFIG.FOTO_BUCKET) || 'foto-siswa';
@@ -11,11 +12,9 @@
 
   var modeSiswa = 'masuk';
   var modeGuru = 'masuk';
-  var modeScanGuru = 'masuk';
   var html5Scanner = null;
-  var html5GuruScanner = null;
   var jedaScan = false;
-  var jedaScanGuru = false;
+  var prosesScanKiosk = false;
   var prosesScanGuru = false;
   var guruStream = null;
   var gpsWatchId = null;
@@ -119,6 +118,14 @@
     var d = new Date();
     if (offsetDays) d.setDate(d.getDate() + offsetDays);
     return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+
+  function getDeviceTimestamp() {
+    var d = new Date();
+    var date = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' +
+      String(d.getDate()).padStart(2, '0');
+    return date + 'T' + String(d.getHours()).padStart(2, '0') + ':' +
+      String(d.getMinutes()).padStart(2, '0') + ':' + String(d.getSeconds()).padStart(2, '0');
   }
 
   function getTodayIsoDow() {
@@ -324,6 +331,91 @@
     return out;
   }
 
+  function waktuMenit(value) {
+    var parts = String(value || '').split(':');
+    if (parts.length < 2) return null;
+    var minutes = Number(parts[0]) * 60 + Number(parts[1]) + Number(parts[2] || 0) / 60;
+    return isFinite(minutes) ? minutes : null;
+  }
+
+  function getBatasMasukPagi() {
+    return MORNING_CUTOFF;
+  }
+
+  function getBatasMasukPagiMenit() {
+    var minutes = waktuMenit(getBatasMasukPagi());
+    if (minutes == null) throw new Error('Batas Masuk Pagi tidak valid.');
+    return minutes;
+  }
+
+  function getKeteranganKetepatan(waktuMasuk) {
+    var time = waktuMenit(waktuMasuk);
+    if (time == null) return '-';
+    var limit = getBatasMasukPagiMenit();
+    return time <= limit ? 'Tepat Waktu' : 'Terlambat';
+  }
+
+  function getStatusKehadiranPagi(waktuMasuk) {
+    return getKeteranganKetepatan(waktuMasuk) === 'Terlambat' ? 'Terlambat' : 'Hadir';
+  }
+
+  function getCatatanKehadiran(keterangan, status, ketepatan) {
+    if (!keterangan || keterangan === status || keterangan === ketepatan) return '';
+    return String(keterangan);
+  }
+
+  function syncBatasMasukPagiInputs(value) {
+    ['lapGuruPagi', 'lapSiswaPagi'].forEach(function (id) {
+      var input = document.getElementById(id);
+      if (input) input.value = value;
+    });
+  }
+
+  async function refreshBatasMasukPagi() {
+    var res = await sb.from('pengaturan_sekolah')
+      .select('batas_masuk_pagi')
+      .limit(1)
+      .maybeSingle();
+    if (res.error) throw new Error('Gagal memuat Batas Masuk Pagi: ' + (res.error.message || res.error));
+    if (res.data && res.data.batas_masuk_pagi) {
+      MORNING_CUTOFF = String(res.data.batas_masuk_pagi).slice(0, 5);
+      syncBatasMasukPagiInputs(MORNING_CUTOFF);
+    }
+  }
+
+  window.simpanBatasMasukPagi = async function (laporan) {
+    var input = document.getElementById(laporan === 'guru' ? 'lapGuruPagi' : 'lapSiswaPagi');
+    var value = input && input.value;
+    if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(String(value || ''))) {
+      window.showToast('error', 'Isi Batas Masuk Pagi dengan waktu yang valid.');
+      return;
+    }
+    if (!APP_SETTING || !APP_SETTING.id) {
+      window.showToast('error', 'Pengaturan sekolah belum termuat. Muat ulang aplikasi lalu coba lagi.');
+      return;
+    }
+
+    var res = await sb.from('pengaturan_sekolah')
+      .update({ batas_masuk_pagi: value + ':00' })
+      .eq('id', APP_SETTING.id);
+    if (res.error) {
+      window.showToast('error', 'Gagal menyimpan Batas Masuk Pagi: ' + (res.error.message || res.error));
+      return;
+    }
+
+    MORNING_CUTOFF = value;
+    APP_SETTING.batas_masuk_pagi = value + ':00';
+    syncBatasMasukPagiInputs(value);
+    window.showToast('success', 'Batas Masuk Pagi ' + value + ' berhasil disimpan dan digunakan untuk laporan serta presensi.', 'Pengaturan Disimpan');
+
+    try {
+      if (laporan === 'guru') await window.loadLaporanGuru();
+      else await window.loadLaporanSiswa();
+    } catch (err) {
+      window.showToast('error', 'Batas tersimpan, tetapi laporan gagal diperbarui: ' + (err.message || err));
+    }
+  };
+
   function getTodaySlotForJadwal(j) {
     var dow = getTodayIsoDow();
     var det = normalizeDetailHari(j);
@@ -409,14 +501,9 @@
     if (sessionDatabaseProvider === 'mysql' || sessionDatabaseProvider === 'supabase') {
       return sessionDatabaseProvider;
     }
-    var mysqlDefaultMigration = 'absensi_default_mysql_v3';
-    if (!localStorage.getItem(mysqlDefaultMigration)) {
-      localStorage.setItem('absensi_database_provider', 'mysql');
-      localStorage.setItem(mysqlDefaultMigration, '1');
-    }
     var provider = localStorage.getItem('absensi_database_provider');
     if (provider !== 'mysql' && provider !== 'supabase') {
-      provider = 'mysql';
+      provider = 'supabase';
       localStorage.setItem('absensi_database_provider', provider);
     }
     return provider;
@@ -504,13 +591,6 @@
     }
   }
 
-  function stopScannerGuru() {
-    if (html5GuruScanner) {
-      try { html5GuruScanner.clear(); } catch (e) {}
-      html5GuruScanner = null;
-    }
-  }
-
   function stopGuruSensors() {
     if (guruStream) {
       guruStream.getTracks().forEach(function (t) { t.stop(); });
@@ -530,19 +610,18 @@
     'laporan-guru': '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>',
     'laporan-siswa': '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>',
     'rekap-kehadiran': '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M8 2v4M16 2v4M3 10h18"/><path d="M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01"/></svg>',
-    'scan-guru': '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 12h10"/></svg>',
     jadwal: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>',
     admin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
     kartu: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>',
     'kartu-guru': '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><circle cx="8" cy="12" r="2"/><path d="M12 10h7M12 14h5"/></svg>',
-    backup: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 11v6c0 1.7 3.6 3 8 3 1.2 0 2.3-.1 3.3-.3"/><path d="m16 18 2 2 4-4"/></svg>'
+    backup: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 11v6c0 1.7 3.6 3 8 3 1.2 0 2.3-.1 3.3-.3"/><path d="m16 18 2 2 4-4"/></svg>',
+    apk: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>'
   };
   NAV_ICONS['kehadiran-guru'] = NAV_ICONS['rekap-kehadiran'];
 
   var VIEW_TITLES = {
     dashboard: 'Dashboard Overview',
-    'scan-guru': 'Scan Barcode Guru',
-    siswa: 'Scan Barcode Siswa',
+    siswa: 'Scan QR Guru & Siswa',
     guru: 'Absensi GPS & Selfie Guru',
     'laporan-guru': 'Laporan Absensi Guru',
     'laporan-siswa': 'Laporan Absensi Siswa',
@@ -574,8 +653,7 @@
     var html = '<div class="nav-section-label">Menu Utama</div>';
     html += navBtn('dashboard', 'Dashboard');
     if (role === 'admin' || role === 'guru') html += navBtn('guru', 'Absen GPS & Selfie');
-    if (role === 'admin' || role === 'piket') html += navBtn('scan-guru', 'Scan Barcode Guru');
-    if (role === 'admin' || role === 'piket') html += navBtn('siswa', 'Scan Barcode Siswa');
+    if (role === 'admin' || role === 'piket' || role === 'guru') html += navBtn('siswa', 'Scan Barcode Guru & Siswa');
 
     html += '<div class="nav-section-label">Laporan &amp; Cetak</div>';
     html += navBtn('laporan-guru', 'Laporan Guru');
@@ -590,6 +668,7 @@
       html += navBtn('kartu-guru', 'Kartu Guru');
       html += navBtn('kartu', 'Kartu Pelajar');
 
+      html += '<a class="nav-item nav-item-btn" href="downloads/AbsenSmart.apk" download="AbsenSmart.apk">' + NAV_ICONS.apk + '<span>Download APK</span></a>';
       html += '<button type="button" class="nav-item nav-item-btn" onclick="bukaModalBackupRestore()">' + NAV_ICONS.backup + '<span>BakUp / Restore</span></button>';
     }
     document.getElementById('sidebarNav').innerHTML = html;
@@ -604,6 +683,8 @@
     ]);
     if (resSet.data) {
       APP_SETTING = resSet.data;
+      MORNING_CUTOFF = String(APP_SETTING.batas_masuk_pagi || '07:00').slice(0, 5);
+      syncBatasMasukPagiInputs(MORNING_CUTOFF);
       document.title = APP_SETTING.nama_sekolah + ' — Absen Smart v2.0';
       var lsn = document.getElementById('loginSchoolName');
       if (lsn) lsn.textContent = APP_SETTING.nama_sekolah;
@@ -619,7 +700,6 @@
 
   window.navigate = async function (viewName) {
     stopScannerSiswa();
-    stopScannerGuru();
     stopGuruSensors();
     toggleSidebar(false);
 
@@ -643,7 +723,7 @@
     if (viewName === 'kehadiran-guru' && CURRENT_USER.role !== 'admin') viewName = 'dashboard';
 
     shell.classList.remove('hidden');
-    ['dashboard', 'scan-guru', 'siswa', 'guru', 'laporan-guru', 'laporan-siswa', 'rekap-kehadiran', 'kehadiran-guru', 'jadwal', 'admin', 'kartu', 'kartu-guru'].forEach(function (v) {
+    ['dashboard', 'siswa', 'guru', 'laporan-guru', 'laporan-siswa', 'rekap-kehadiran', 'kehadiran-guru', 'jadwal', 'admin', 'kartu', 'kartu-guru'].forEach(function (v) {
       var el = document.getElementById('view-' + v);
       if (el) el.classList.add('hidden');
     });
@@ -653,7 +733,6 @@
     if (target) target.classList.remove('hidden');
 
     if (viewName === 'dashboard') await loadDashboard();
-    else if (viewName === 'scan-guru') await initViewScanGuru();
     else if (viewName === 'siswa') await initViewSiswa();
     else if (viewName === 'guru') await initViewGuru();
     else if (viewName === 'laporan-guru') await initViewLaporanGuru();
@@ -818,55 +897,30 @@
   }
 
   // ==================== SCANNER GURU & SISWA ====================
-  window.setModeScanGuru = function (mode) {
-    modeScanGuru = mode === 'pulang' ? 'pulang' : 'masuk';
-    document.getElementById('btnScanGuruMasuk').className = 'mode-btn' + (modeScanGuru === 'masuk' ? ' active-masuk' : '');
-    document.getElementById('btnScanGuruPulang').className = 'mode-btn' + (modeScanGuru === 'pulang' ? ' active-pulang' : '');
-    updateStatusScanVisibility('fieldsetStatusScanGuru', modeScanGuru === 'masuk');
-    document.getElementById('inputBarcodeGuru').focus();
-  };
-
-  async function loadRiwayatScanGuruHariIni() {
-    var res = await sb.from('absensi_guru')
-      .select('id, tanggal, waktu_masuk, waktu_pulang, status, guru(nip, nama)')
-      .eq('tanggal', todayISO())
-      .order('id', { ascending: false })
-      .limit(25);
-    if (res.error) throw new Error(res.error.message || String(res.error));
-
-    var tbody = document.getElementById('tbodyScanGuruHariIni');
-    var rows = res.data || [];
-    if (!rows.length) {
-      tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:24px;">Belum ada kehadiran guru hari ini.</td></tr>';
-      syncSelectAllScan('selectAllScanGuru', 'scanGuruAttendance');
-      return;
-    }
-    tbody.innerHTML = rows.map(function (row) {
-      var guru = row.guru || {};
-      return '<tr><td><input type="checkbox" name="scanGuruAttendance" value="' + esc(row.id) + '" aria-label="Pilih kehadiran ' + esc(guru.nama || 'Guru') + '" onchange="syncSelectAllScanGuru()"></td><td>' + esc(guru.nama || 'Guru') + '</td><td>' + esc(guru.nip || '-') + '</td><td>' +
-        esc(row.waktu_masuk || '-') + '</td><td>' + esc(row.waktu_pulang || '-') + '</td><td>' +
-        esc(row.status || 'Hadir') + '</td></tr>';
-    }).join('');
-    syncSelectAllScan('selectAllScanGuru', 'scanGuruAttendance');
-  }
-
-  async function kirimTokenGuru(nip) {
+  async function kirimTokenGuru(nip, options) {
+    var scanOptions = options || {};
     var normalizedNip = String(nip || '').trim();
     if (!normalizedNip) return;
     if (prosesScanGuru) {
-      showNotif('notifScanGuru', 'warning', 'Scan sebelumnya masih diproses. Tunggu hingga selesai.');
+      showNotif(scanOptions.notificationId || 'notifSiswa', 'warning', 'Scan sebelumnya masih diproses. Tunggu hingga selesai.');
       return;
     }
     prosesScanGuru = true;
-    var scanMode = modeScanGuru;
-    var selectedStatus = scanMode === 'masuk' ? getSelectedStatus('statusScanGuru') : 'Hadir';
+    var scanMode = scanOptions.mode || 'masuk';
+    var selectedStatus = scanOptions.status || (scanMode === 'masuk' ? getSelectedStatus('statusScanSiswa') : 'Hadir');
+    var notificationId = scanOptions.notificationId || 'notifSiswa';
     var scanSoundPlayed = false;
     var scanAccepted = false;
-    showNotif('notifScanGuru', 'warning', 'Barcode guru terbaca. Sedang menyimpan kehadiran...');
+    var deviceTimestamp;
+    showNotif(notificationId, 'warning', 'Barcode guru terbaca. Sedang menyimpan kehadiran...');
     try {
+      await refreshBatasMasukPagi();
+      deviceTimestamp = getDeviceTimestamp();
       var res = await sb.rpc('rpc_absen_guru_barcode', {
         p_nip: normalizedNip,
-        p_mode: scanMode
+        p_mode: scanMode,
+        p_device_timestamp: deviceTimestamp,
+        p_batas_masuk_pagi: getBatasMasukPagi()
       });
       if (res.error) throw res.error;
       var result = res.data || {};
@@ -876,60 +930,29 @@
       scanSoundPlayed = true;
       if (result.status === 'success') {
         if (scanMode === 'masuk') {
+          if (!result.guru || !result.guru.id) throw new Error('Data guru dari hasil scan tidak ditemukan.');
+          var attendanceStatus = selectedStatus === 'Hadir'
+            ? getStatusKehadiranPagi(deviceTimestamp.slice(11))
+            : selectedStatus;
+          await applyStatusScanGuru(result.guru.id, attendanceStatus, deviceTimestamp.slice(0, 10));
           if (selectedStatus !== 'Hadir') {
-            if (!result.guru || !result.guru.id) throw new Error('Data guru dari hasil scan tidak ditemukan.');
-            await applyStatusScanGuru(result.guru.id, selectedStatus);
             message += ' • Status manual: ' + selectedStatus;
+          } else {
+            message += ' • ' + getKeteranganKetepatan(deviceTimestamp.slice(11));
           }
         }
-        try {
-          await loadRiwayatScanGuruHariIni();
-        } catch (err) {
-          window.showToast('error', 'Kehadiran tersimpan, tetapi log scan gagal diperbarui: ' + (err.message || err));
-        }
       }
-      showNotif('notifScanGuru', result.status || 'error', message);
+      showNotif(notificationId, result.status || 'error', message);
       window.showToast(result.status || 'error', message, result.status === 'success' ? 'Kehadiran Tercatat' : 'Scan Guru');
     } catch (err) {
       var errorMessage = scanAccepted
         ? 'Kehadiran guru sudah tercatat, tetapi proses lanjutan gagal: ' + (err.message || err)
         : 'Gagal memproses barcode guru: ' + (err.message || err);
-      showNotif('notifScanGuru', 'error', errorMessage);
+      showNotif(notificationId, 'error', errorMessage);
       window.showToast('error', errorMessage);
       if (!scanSoundPlayed) playScanSound('failed');
     } finally {
       prosesScanGuru = false;
-    }
-  }
-
-  async function initViewScanGuru() {
-    var input = document.getElementById('inputBarcodeGuru');
-    updateStatusScanVisibility('fieldsetStatusScanGuru', modeScanGuru === 'masuk');
-    document.getElementById('notifScanGuru').classList.add('hidden');
-    try {
-      await loadRiwayatScanGuruHariIni();
-    } catch (err) {
-      window.showToast('error', 'Gagal memuat kehadiran guru hari ini: ' + (err.message || err));
-    }
-    input.focus();
-
-    if (typeof Html5QrcodeScanner === 'undefined') {
-      showNotif('notifScanGuru', 'error', 'Modul kamera scanner tidak termuat. Gunakan scanner USB atau ketik NIP/NIK secara manual.');
-    } else if (!html5GuruScanner) {
-      try {
-        html5GuruScanner = new Html5QrcodeScanner('readerGuruBarcode', { fps: 10, qrbox: { width: 240, height: 180 } }, false);
-        html5GuruScanner.render(function (decodedText) {
-          if (jedaScanGuru) return;
-          jedaScanGuru = true;
-          kirimTokenGuru(decodedText);
-          setTimeout(function () { jedaScanGuru = false; }, 2200);
-        });
-      } catch (err) {
-        html5GuruScanner = null;
-        var scannerError = 'Kamera scanner guru gagal dimulai: ' + (err.message || err);
-        showNotif('notifScanGuru', 'error', scannerError);
-        window.showToast('error', scannerError);
-      }
     }
   }
 
@@ -945,7 +968,7 @@
     var today = todayISO();
     var res = await sb
       .from('absensi_siswa')
-      .select('id, waktu_masuk, waktu_pulang, status, jadwal_nama, siswa(nama, kelas)')
+      .select('id, tanggal, waktu_masuk, waktu_pulang, status, jadwal_nama, siswa(nama, kelas)')
       .eq('tanggal', today)
       .order('id', { ascending: false })
       .limit(25);
@@ -964,14 +987,15 @@
 
     var tbody = document.getElementById('tbodyScanHariIni');
     if (!rows.length) {
-      tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:26px;">Belum ada scan hari ini.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--text-muted);padding:26px;">Belum ada scan hari ini.</td></tr>';
       syncSelectAllScan('selectAllScanSiswa', 'scanSiswaAttendance');
       return;
     }
     tbody.innerHTML = rows.map(function (r) {
       var s = r.siswa || {};
       var bCls = r.status === 'Terlambat' ? 'badge-warning' : 'badge-success';
-      return '<tr><td><input type="checkbox" name="scanSiswaAttendance" value="' + esc(r.id) + '" aria-label="Pilih kehadiran ' + esc(s.nama || 'Siswa') + '" onchange="syncSelectAllScanSiswa()"></td><td><strong>' + esc(s.nama) + '</strong><br><small style="color:var(--text-muted);">' + esc(s.kelas) + '</small></td><td><span class="schedule-pill">' + esc(r.jadwal_nama || '-') + '</span></td><td>' + esc(r.waktu_masuk || '-') + '</td><td>' + esc(r.waktu_pulang || '-') + '</td><td><span class="badge ' + bCls + '">' + esc(r.status) + '</span></td></tr>';
+      var ketepatan = getKeteranganKetepatan(r.waktu_masuk);
+      return '<tr><td><input type="checkbox" name="scanSiswaAttendance" value="' + esc(r.id) + '" aria-label="Pilih kehadiran ' + esc(s.nama || 'Siswa') + '" onchange="syncSelectAllScanSiswa()"></td><td><strong>' + esc(s.nama) + '</strong><br><small style="color:var(--text-muted);">' + esc(s.kelas) + '</small></td><td><span class="schedule-pill">' + esc(r.jadwal_nama || '-') + '</span></td><td>' + esc(r.waktu_masuk || '-') + '</td><td>' + esc(r.waktu_pulang || '-') + '</td><td><span class="badge ' + bCls + '">' + esc(r.status) + '</span></td><td>' + esc(ketepatan) + '</td></tr>';
     }).join('');
     syncSelectAllScan('selectAllScanSiswa', 'scanSiswaAttendance');
   }
@@ -1023,15 +1047,6 @@
     }
   }
 
-  window.pilihSemuaScanGuru = function (checked) {
-    pilihSemuaScan('selectAllScanGuru', 'scanGuruAttendance', checked);
-  };
-  window.syncSelectAllScanGuru = function () {
-    syncSelectAllScan('selectAllScanGuru', 'scanGuruAttendance');
-  };
-  window.hapusScanGuruTerpilih = function () {
-    return hapusKehadiranTerpilih('absensi_guru', 'scanGuruAttendance', 'selectAllScanGuru', 'guru', loadRiwayatScanGuruHariIni);
-  };
   window.pilihSemuaScanSiswa = function (checked) {
     pilihSemuaScan('selectAllScanSiswa', 'scanSiswaAttendance', checked);
   };
@@ -1074,17 +1089,47 @@
   };
 
   async function kirimTokenSiswa(token) {
-    var scanMode = modeSiswa;
-    var selectedStatus = scanMode === 'masuk' ? getSelectedStatus('statusScanSiswa') : 'Hadir';
+    if (prosesScanKiosk) {
+      showNotif('notifSiswa', 'warning', 'Scan sebelumnya masih diproses. Tunggu hingga selesai.');
+      return;
+    }
+    prosesScanKiosk = true;
     try {
-      var res = await sb.rpc('rpc_absen_siswa', { p_token: token, p_mode: scanMode });
+      var guruRes = await sb.from('guru')
+        .select('id')
+        .eq('nip', String(token || '').trim())
+        .limit(1);
+      if (guruRes.error) throw guruRes.error;
+      if ((guruRes.data || []).length) {
+        await kirimTokenGuru(token, {
+          mode: modeSiswa,
+          status: modeSiswa === 'masuk' ? getSelectedStatus('statusScanSiswa') : 'Hadir',
+          notificationId: 'notifSiswa'
+        });
+        return;
+      }
+
+      var scanMode = modeSiswa;
+      var selectedStatus = scanMode === 'masuk' ? getSelectedStatus('statusScanSiswa') : 'Hadir';
+      await refreshBatasMasukPagi();
+      var deviceTimestamp = getDeviceTimestamp();
+      var res = await sb.rpc('rpc_absen_siswa', {
+        p_token: token,
+        p_mode: scanMode,
+        p_device_timestamp: deviceTimestamp,
+        p_batas_masuk_pagi: getBatasMasukPagi()
+      });
       if (res.error) throw res.error;
       var data = res.data;
+      var attendanceStatus = selectedStatus === 'Hadir' && scanMode === 'masuk'
+        ? getStatusKehadiranPagi(deviceTimestamp.slice(11))
+        : selectedStatus;
       if (data.status === 'success' && scanMode === 'masuk' && data.siswa && data.siswa.nisn) {
-        await applyStatusScanSiswa(data.siswa.nisn, selectedStatus);
+        await applyStatusScanSiswa(data.siswa.nisn, attendanceStatus, deviceTimestamp.slice(0, 10));
       }
       var msgText = data.message || '';
       if (data.status === 'success' && scanMode === 'masuk' && selectedStatus !== 'Hadir') msgText += ' • Status manual: ' + selectedStatus;
+      else if (data.status === 'success' && scanMode === 'masuk') msgText += ' • ' + getKeteranganKetepatan(deviceTimestamp.slice(11));
       if (data.status === 'success' && data.wa) {
         if (data.wa.wa_status === 'queued') msgText += ' • 📲 WA Fonnte dikirim ke ' + (data.wa.phone || 'ortu');
         else if (data.wa.wa_status === 'skipped_no_phone') msgText += ' • (No. WA ortu belum diisi)';
@@ -1095,7 +1140,7 @@
       var already = data.status !== 'success' && /sudah|duplikat|telah/i.test(msgText);
       playScanSound(data.status === 'success' ? 'success' : (already ? 'already' : 'failed'));
       if (data.status === 'success' && data.siswa) {
-        ucapkan(data.siswa.nama + ', ' + data.ket_status);
+        ucapkan(data.siswa.nama + ', ' + (scanMode === 'masuk' ? attendanceStatus : data.ket_status));
         loadRiwayatScanHariIni();
       }
     } catch (err) {
@@ -1103,6 +1148,8 @@
       showNotif('notifSiswa', 'error', errMsg);
       window.showToast('error', errMsg);
       playScanSound('failed');
+    } finally {
+      prosesScanKiosk = false;
     }
   }
 
@@ -1111,11 +1158,11 @@
     return selected ? selected.value : 'Hadir';
   }
 
-  async function applyStatusScanGuru(guruId, status) {
+  async function applyStatusScanGuru(guruId, status, attendanceDate) {
     var rowsRes = await sb.from('absensi_guru')
       .select('id')
       .eq('guru_id', guruId)
-      .eq('tanggal', todayISO())
+      .eq('tanggal', attendanceDate || todayISO())
       .order('id', { ascending: false })
       .limit(1);
     if (rowsRes.error) throw rowsRes.error;
@@ -1127,11 +1174,11 @@
     if (updateRes.error) throw updateRes.error;
   }
 
-  async function applyStatusScanSiswa(nisn, status) {
+  async function applyStatusScanSiswa(nisn, status, attendanceDate) {
     var rowsRes = await sb
       .from('absensi_siswa')
       .select('id, siswa(nisn)')
-      .eq('tanggal', todayISO());
+      .eq('tanggal', attendanceDate || todayISO());
     if (rowsRes.error) throw rowsRes.error;
     var row = (rowsRes.data || []).find(function (r) {
       return r.siswa && String(r.siswa.nisn) === String(nisn);
@@ -1173,9 +1220,23 @@
   // ==================== ABSEN GURU (GPS + SELFIE + JADWAL HARIAN) ====================
   window.setModeGuru = function (m) {
     modeGuru = m;
+    if (m === 'pulang') {
+      document.getElementById('chkSakitGuru').checked = false;
+      document.getElementById('chkIzinGuru').checked = false;
+    }
     document.getElementById('btnGuruMasuk').className = 'mode-btn' + (m === 'masuk' ? ' active-masuk' : '');
     document.getElementById('btnGuruPulang').className = 'mode-btn' + (m === 'pulang' ? ' active-pulang' : '');
+    updateGuruStatusControls();
+    updateGuruBtnState();
   };
+
+  function updateGuruStatusControls() {
+    var masuk = modeGuru === 'masuk';
+    var izin = masuk && document.getElementById('chkIzinGuru').checked;
+    document.getElementById('wrapStatusGuru').classList.toggle('hidden', !masuk);
+    document.getElementById('wrapKetDinas').classList.toggle('hidden', !document.getElementById('chkDinasLuar').checked);
+    document.getElementById('wrapKetIzinGuru').classList.toggle('hidden', !izin);
+  }
 
   window.onSelectGuruAbsenChange = function () {
     var sel = document.getElementById('selectGuruAbsen');
@@ -1204,10 +1265,13 @@
   function updateGuruBtnState() {
     var btn = document.getElementById('btnKirimAbsenGuru');
     var dinas = document.getElementById('chkDinasLuar').checked;
+    var izin = modeGuru === 'masuk' && document.getElementById('chkIzinGuru').checked;
     var maxRad = (APP_SETTING && APP_SETTING.radius_meter) || 100;
     var fotoOk = guruKameraLiveSiap || (guruFallbackImg !== null);
+    var keteranganOk = (!dinas || document.getElementById('inputKetDinas').value.trim() !== '')
+      && (!izin || document.getElementById('inputKetIzinGuru').value.trim() !== '');
     var dalamRadius = (guruJarak !== null && guruJarak <= maxRad);
-    btn.disabled = !(fotoOk && guruLat !== null && (dalamRadius || dinas));
+    btn.disabled = !(fotoOk && guruLat !== null && (dalamRadius || dinas) && keteranganOk);
   }
 
   function aktifkanFallbackCamGuru() {
@@ -1363,7 +1427,7 @@
     fillLetterhead('Guru', 'Periode: ' + dari + ' s.d. ' + sampai);
 
     var q = sb.from('absensi_guru')
-      .select('*, guru(nip, nama, jabatan)')
+      .select('*, guru(nip, nama, jabatan, jadwal_id)')
       .gte('tanggal', dari).lte('tanggal', sampai)
       .order('tanggal', { ascending: false }).order('id', { ascending: false });
     if (filterGid) q = q.eq('guru_id', filterGid);
@@ -1385,13 +1449,15 @@
 
     var tb = document.getElementById('tbodyLapGuru');
     if (!cacheLapGuru.length) {
-      tb.innerHTML = '<tr><td colspan="9" style="text-align:center;color:var(--text-muted);padding:26px;">Tidak ada data absensi guru pada periode ini.</td></tr>';
+      tb.innerHTML = '<tr><td colspan="10" style="text-align:center;color:var(--text-muted);padding:26px;">Tidak ada data absensi guru pada periode ini.</td></tr>';
       syncSelectAllScan('selectAllLapGuru', 'lapGuruAttendance');
       return;
     }
     tb.innerHTML = cacheLapGuru.map(function (r) {
       var g = r.guru || {};
-      var bCls = r.status === 'Terlambat' ? 'badge-warning' : (r.status === 'Dinas Luar' ? 'badge-info' : 'badge-success');
+      var ketepatan = getKeteranganKetepatan(r.waktu_masuk);
+      var catatan = getCatatanKehadiran(r.keterangan, r.status, ketepatan);
+      var bCls = r.status === 'Terlambat' ? 'badge-warning' : (r.status === 'Dinas Luar' || r.status === 'Sakit' || r.status === 'Izin' ? 'badge-info' : 'badge-success');
       var peta = [];
       ['masuk', 'pulang'].forEach(function (mode) {
         var lat = r['lat_' + mode];
@@ -1404,6 +1470,7 @@
       var fotos = '<div style="display:flex;gap:6px;">';
       if (r.foto_masuk) fotos += '<img class="thumb" src="' + esc(r.foto_masuk) + '" alt="Masuk" onclick="openFotoModal(this.src, \'Selfie Masuk — ' + esc(g.nama) + '\')">';
       if (r.foto_pulang) fotos += '<img class="thumb" src="' + esc(r.foto_pulang) + '" alt="Pulang" onclick="openFotoModal(this.src, \'Selfie Pulang — ' + esc(g.nama) + '\')">';
+      if (r.lampiran_keterangan) fotos += '<a href="' + esc(r.lampiran_keterangan) + '" target="_blank" rel="noopener">Bukti Sakit</a>';
       fotos += '</div>';
 
       return '<tr>' +
@@ -1414,8 +1481,9 @@
         '<td>' + esc(r.waktu_masuk || '-') + '</td>' +
         '<td>' + esc(r.waktu_pulang || '-') + '</td>' +
         '<td>' + peta + '</td>' +
-        '<td><span class="badge ' + bCls + '">' + esc(r.status) + '</span>' + (r.keterangan ? '<div style="font-size:11px;color:var(--text-muted);margin-top:2px;">' + esc(r.keterangan) + '</div>' : '') + '</td>' +
-        '<td class="no-print">' + fotos + '</td></tr>';
+        '<td class="no-print">' + fotos + '</td>' +
+        '<td><span class="badge ' + bCls + '">' + esc(r.status) + '</span></td>' +
+        '<td>' + esc(ketepatan) + (catatan ? '<div style="font-size:11px;color:var(--text-muted);margin-top:2px;">' + esc(catatan) + '</div>' : '') + '</td></tr>';
     }).join('');
     syncSelectAllScan('selectAllLapGuru', 'lapGuruAttendance');
   };
@@ -1475,12 +1543,14 @@
 
     var tb = document.getElementById('tbodyLapSiswa');
     if (!rows.length) {
-      tb.innerHTML = '<tr><td colspan="9" style="text-align:center;color:var(--text-muted);padding:26px;">Tidak ada data absensi siswa pada periode ini.</td></tr>';
+      tb.innerHTML = '<tr><td colspan="10" style="text-align:center;color:var(--text-muted);padding:26px;">Tidak ada data absensi siswa pada periode ini.</td></tr>';
       syncSelectAllScan('selectAllLapSiswa', 'lapSiswaAttendance');
       return;
     }
     tb.innerHTML = rows.map(function (r) {
       var s = r.siswa || {};
+      var ketepatan = getKeteranganKetepatan(r.waktu_masuk);
+      var catatan = getCatatanKehadiran(r.keterangan, r.status, ketepatan);
       var bCls = r.status === 'Terlambat' ? 'badge-warning' : 'badge-success';
       return '<tr>' +
         '<td class="no-print' + (canDeleteReportAttendance() ? '' : ' hidden') + '"><input type="checkbox" name="lapSiswaAttendance" value="' + esc(r.id) + '" aria-label="Pilih catatan kehadiran ' + esc(s.nama || 'Siswa') + ' tanggal ' + esc(r.tanggal) + '" onchange="syncSelectAllLaporanSiswa()"></td>' +
@@ -1491,7 +1561,8 @@
         '<td><span class="schedule-pill">' + esc(r.jadwal_nama || 'Reguler') + '</span></td>' +
         '<td>' + esc(r.waktu_masuk || '-') + '</td>' +
         '<td>' + esc(r.waktu_pulang || '-') + '</td>' +
-        '<td><span class="badge ' + bCls + '">' + esc(r.status) + '</span></td></tr>';
+        '<td><span class="badge ' + bCls + '">' + esc(r.status) + '</span></td>' +
+        '<td>' + esc(ketepatan) + (catatan ? '<div style="font-size:11px;color:var(--text-muted);margin-top:2px;">' + esc(catatan) + '</div>' : '') + '</td></tr>';
     }).join('');
     syncSelectAllScan('selectAllLapSiswa', 'lapSiswaAttendance');
   };
@@ -1587,7 +1658,7 @@
       var m = Number(p[0]) * 60 + Number(p[1]);
       return isFinite(m) ? m : null;
     };
-    var thresholdValue = document.getElementById('rekapPagi').value || '07:00';
+    var thresholdValue = getBatasMasukPagi();
     var threshold = timeMinutes(thresholdValue);
     if (threshold == null) threshold = 420;
 
@@ -1671,7 +1742,7 @@
     var daysInMonth = new Date(year, monthNumber, 0).getDate();
     var startDate = month + '-01';
     var endDate = year + '-' + String(monthNumber).padStart(2, '0') + '-' + String(daysInMonth).padStart(2, '0');
-    var thresholdValue = document.getElementById('kehadiranGuruPagi').value || '07:00';
+    var thresholdValue = getBatasMasukPagi();
     var threshold = waktuMenitGuru(thresholdValue);
     if (threshold == null) throw new Error('Batas masuk pagi tidak valid.');
 
@@ -1987,7 +2058,7 @@
       var m = Number(p[0]) * 60 + Number(p[1]);
       return isFinite(m) ? m : null;
     };
-    var thresholdValue = document.getElementById('rekapPagi').value || '07:00';
+    var thresholdValue = getBatasMasukPagi();
     var threshold = timeMinutes(thresholdValue);
     if (threshold == null) threshold = 420;
 
@@ -2110,10 +2181,11 @@
       var d1 = document.getElementById('lapGuruDari').value || todayISO();
       var d2 = document.getElementById('lapGuruSampai').value || todayISO();
       filename = 'laporan_guru_' + d1 + '_sd_' + d2 + '.csv';
-      lines.push(csvRow(['Tanggal', 'NIP', 'Nama Guru', 'Jabatan', 'Jadwal', 'Masuk', 'Pulang', 'Jarak Masuk (m)', 'Jarak Pulang (m)', 'Status', 'Keterangan']));
+      lines.push(csvRow(['Tanggal', 'NIP', 'Nama Guru', 'Jabatan', 'Jadwal', 'Masuk', 'Pulang', 'Jarak Masuk (m)', 'Jarak Pulang (m)', 'Status', 'Keterangan', 'Catatan', 'Lampiran']));
       cacheLapGuru.forEach(function (r) {
         var g = r.guru || {};
-        lines.push(csvRow([r.tanggal, g.nip, g.nama, g.jabatan, r.jadwal_nama || '', r.waktu_masuk || '', r.waktu_pulang || '', r.jarak_masuk || '', r.jarak_pulang || '', r.status, r.keterangan || '']));
+        var ketepatan = getKeteranganKetepatan(r.waktu_masuk);
+        lines.push(csvRow([r.tanggal, g.nip, g.nama, g.jabatan, r.jadwal_nama || '', r.waktu_masuk || '', r.waktu_pulang || '', r.jarak_masuk || '', r.jarak_pulang || '', r.status, ketepatan, getCatatanKehadiran(r.keterangan, r.status, ketepatan), r.lampiran_keterangan || '']));
       });
       var blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
       var url = URL.createObjectURL(blob);
@@ -2191,7 +2263,7 @@
       var minutes = Number(parts[0]) * 60 + Number(parts[1]);
       return isFinite(minutes) ? minutes : null;
     };
-    var threshold = timeMinutes(document.getElementById('lapSiswaPagi').value || '07:00');
+    var threshold = timeMinutes(getBatasMasukPagi());
     if (threshold == null) threshold = 420;
 
     var thin = { style: 'thin', color: { argb: 'FF64748B' } };
@@ -2205,17 +2277,18 @@
     };
 
     var detail = workbook.addWorksheet('Data Hasil');
-    detail.addRow(['Tanggal', 'NISN', 'Nama Siswa', 'Kelas', 'Jadwal', 'Masuk', 'Pulang', 'Status', 'Keterangan']);
+    detail.addRow(['Tanggal', 'NISN', 'Nama Siswa', 'Kelas', 'Jadwal', 'Masuk', 'Pulang', 'Status', 'Keterangan', 'Catatan']);
     detail.getRow(1).eachCell(function (cell) {
       cell.fill = headerFill; cell.font = { bold: true, color: { argb: 'FFFFFFFF' } }; cell.border = border;
     });
     cacheLapSiswa.forEach(function (r) {
       var s = r.siswa || {};
-      detail.addRow([r.tanggal, s.nisn || '', s.nama || '', s.kelas || '', r.jadwal_nama || '', r.waktu_masuk || '', r.waktu_pulang || '', r.status || '', r.keterangan || '']);
+      var ketepatan = getKeteranganKetepatan(r.waktu_masuk);
+      detail.addRow([r.tanggal, s.nisn || '', s.nama || '', s.kelas || '', r.jadwal_nama || '', r.waktu_masuk || '', r.waktu_pulang || '', r.status || '', ketepatan, getCatatanKehadiran(r.keterangan, r.status, ketepatan)]);
     });
     detail.views = [{ state: 'frozen', ySplit: 1 }];
-    detail.autoFilter = { from: 'A1', to: 'I' + Math.max(1, detail.rowCount) };
-    [12, 16, 24, 12, 18, 12, 12, 16, 28].forEach(function (w, i) { detail.getColumn(i + 1).width = w; });
+    detail.autoFilter = { from: 'A1', to: 'J' + Math.max(1, detail.rowCount) };
+    [12, 16, 24, 12, 18, 12, 12, 16, 16, 28].forEach(function (w, i) { detail.getColumn(i + 1).width = w; });
 
     var years = {};
     cacheLapSiswa.forEach(function (r) {
@@ -2247,7 +2320,7 @@
         ws.getCell('C2').value = 'NISN';
         ws.getCell('D2').value = 'Kelas';
         for (var d = 1; d <= 31; d++) ws.getCell(2, 4 + d).value = d;
-        var thresholdText = document.getElementById('lapSiswaPagi').value || '07:00';
+        var thresholdText = getBatasMasukPagi();
         ['H', 'S', 'I', 'A', '< ' + thresholdText].forEach(function (v, i) { ws.getCell(2, 36 + i).value = v; });
         ws.getRow(2).eachCell(function (cell) {
           cell.fill = headerFill; cell.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 9 }; cell.border = border;
@@ -3308,31 +3381,47 @@
       }
     });
 
-    document.getElementById('formScanGuruManual').addEventListener('submit', function (e) {
-      e.preventDefault();
-      var inp = document.getElementById('inputBarcodeGuru');
-      if (inp.value.trim()) {
-        kirimTokenGuru(inp.value.trim());
-        inp.value = '';
-        inp.focus();
-      }
-    });
-
-    ['statusScanSiswa', 'statusScanGuru'].forEach(function (name) {
-      document.querySelectorAll('input[name="' + name + '"]').forEach(function (checkbox) {
-        checkbox.addEventListener('change', function () {
-          if (!this.checked) return;
-          document.querySelectorAll('input[name="' + name + '"]').forEach(function (other) {
-            if (other !== checkbox) other.checked = false;
-          });
+    document.querySelectorAll('input[name="statusScanSiswa"]').forEach(function (checkbox) {
+      checkbox.addEventListener('change', function () {
+        if (!this.checked) return;
+        document.querySelectorAll('input[name="statusScanSiswa"]').forEach(function (other) {
+          if (other !== checkbox) other.checked = false;
         });
       });
     });
 
     document.getElementById('chkDinasLuar').addEventListener('change', function () {
-      document.getElementById('wrapKetDinas').classList.toggle('hidden', !this.checked);
+      if (this.checked) {
+        document.getElementById('chkSakitGuru').checked = false;
+        document.getElementById('chkIzinGuru').checked = false;
+      }
+      updateGuruStatusControls();
       updateGuruBtnState();
     });
+
+    document.getElementById('chkSakitGuru').addEventListener('change', function () {
+      if (this.checked) {
+        document.getElementById('chkIzinGuru').checked = false;
+        document.getElementById('chkDinasLuar').checked = false;
+      }
+      updateGuruStatusControls();
+      updateGuruBtnState();
+    });
+
+    document.getElementById('chkIzinGuru').addEventListener('change', function () {
+      if (this.checked) {
+        document.getElementById('chkSakitGuru').checked = false;
+        document.getElementById('chkDinasLuar').checked = false;
+      }
+      updateGuruStatusControls();
+      updateGuruBtnState();
+    });
+
+    ['inputKetDinas', 'inputKetIzinGuru'].forEach(function (id) {
+      document.getElementById(id).addEventListener('input', updateGuruBtnState);
+    });
+
+    updateGuruStatusControls();
 
     document.getElementById('inputFotoGuruHp').addEventListener('change', function (e) {
       var file = e.target.files && e.target.files[0];
@@ -3469,8 +3558,14 @@
       if (!guruId) return window.showToast('warning', 'Pilih nama guru terlebih dahulu.');
 
       var dinas = document.getElementById('chkDinasLuar').checked;
-      var ket = document.getElementById('inputKetDinas').value.trim();
-      if (dinas && !ket) return window.showToast('warning', 'Isi keterangan tugas untuk mode Dinas Luar.');
+      var sakit = modeGuru === 'masuk' && document.getElementById('chkSakitGuru').checked;
+      var izin = modeGuru === 'masuk' && document.getElementById('chkIzinGuru').checked;
+      var keteranganIzin = document.getElementById('inputKetIzinGuru').value.trim();
+      var keteranganDinas = document.getElementById('inputKetDinas').value.trim();
+      if (dinas && !keteranganDinas) return window.showToast('warning', 'Isi keterangan tugas untuk mode Dinas Luar.');
+      if (izin && !keteranganIzin) return window.showToast('warning', 'Isi keterangan untuk izin.');
+      var statusKhusus = sakit ? 'Sakit' : (izin ? 'Izin' : '');
+      var ket = dinas ? keteranganDinas : (izin ? keteranganIzin : (sakit ? 'Sakit' : ''));
 
       var btn = document.getElementById('btnKirimAbsenGuru');
       var labelAsli = btn.textContent;
@@ -3511,7 +3606,10 @@
           p_lng: guruLng,
           p_foto_url: fotoUrl,
           p_dinas_luar: dinas,
-          p_keterangan: ket
+          p_keterangan: ket,
+          p_device_timestamp: getDeviceTimestamp(),
+          p_batas_masuk_pagi: getBatasMasukPagi(),
+          p_status: statusKhusus
         });
         if (res.error) throw res.error;
         showNotif('notifGuru', res.data.status, res.data.message);
