@@ -36,7 +36,7 @@
           </div>
           <h2 style="font-size:22px; font-weight:800;">Pilih Database Absen Smart v2.0</h2>
           <p style="font-size:13.5px; color:var(--text-muted); margin-top:4px;">
-            Supabase digunakan secara default. Pilih MySQL XAMPP jika ingin memakai database lokal.
+            Pilih Supabase untuk hosting/cloud atau MySQL XAMPP untuk penggunaan lokal.
           </p>
         </div>
 
@@ -450,7 +450,7 @@
                   <div class="card-title">📍 Verifikasi GPS &amp; Swafoto Guru</div>
                   <div class="card-subtitle">Validasi radius Haversine + jadwal harian guru otomatis di server PostgreSQL</div>
                 </div>
-                <span class="badge badge-info">Radius <span id="badgeGuruRadius">100</span>m</span>
+                <span id="badgeGuruRadiusWrap" class="badge badge-info">Radius <span id="badgeGuruRadius">100</span>m</span>
               </div>
 
               <div class="mode-switch">
@@ -489,9 +489,9 @@
                 <input type="text" id="inputKetDinas" class="form-control" placeholder="Contoh: Rapat Dinas Pendidikan">
               </div>
 
-              <div class="form-group hidden" id="wrapKetIzinGuru">
-                <label for="inputKetIzinGuru">Keterangan Izin</label>
-                <input type="text" id="inputKetIzinGuru" class="form-control" placeholder="Tuliskan alasan izin">
+              <div class="form-group hidden" id="wrapKetStatusGuru">
+                <label for="inputKetStatusGuru">Keterangan Sakit / Izin</label>
+                <input type="text" id="inputKetStatusGuru" class="form-control" placeholder="Tuliskan keterangan absensi">
               </div>
 
               <div id="wrapLiveCamGuru" class="cam-frame">
@@ -1439,6 +1439,6 @@
     </div>
   </div>
 
-  <script src="assets/app.js"></script>
+  <script src="assets/app.js?v=20261229-supabase-default"></script>
 </body>
 </html>
