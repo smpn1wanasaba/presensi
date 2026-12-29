@@ -501,6 +501,11 @@
     if (sessionDatabaseProvider === 'mysql' || sessionDatabaseProvider === 'supabase') {
       return sessionDatabaseProvider;
     }
+    var supabaseDefaultMigration = 'absensi_default_supabase_v1';
+    if (!localStorage.getItem(supabaseDefaultMigration)) {
+      localStorage.setItem('absensi_database_provider', 'supabase');
+      localStorage.setItem(supabaseDefaultMigration, '1');
+    }
     var provider = localStorage.getItem('absensi_database_provider');
     if (provider !== 'mysql' && provider !== 'supabase') {
       provider = 'supabase';
@@ -600,7 +605,56 @@
       navigator.geolocation.clearWatch(gpsWatchId);
       gpsWatchId = null;
     }
+    guruLat = null;
+    guruLng = null;
+    guruJarak = null;
     guruKameraLiveSiap = false;
+  }
+
+  function setGuruGpsEnabled(enabled) {
+    var box = document.getElementById('boxGpsGuru');
+    if (!enabled) {
+      if (gpsWatchId !== null && 'geolocation' in navigator) {
+        navigator.geolocation.clearWatch(gpsWatchId);
+        gpsWatchId = null;
+      }
+      guruLat = null;
+      guruLng = null;
+      guruJarak = null;
+      box.className = 'alert alert-info';
+      box.textContent = 'GPS dan radius tidak digunakan untuk presensi Sakit/Izin.';
+      updateGuruBtnState();
+      return;
+    }
+
+    if (gpsWatchId !== null || !('geolocation' in navigator)) return;
+    box.className = 'alert alert-info';
+    box.textContent = 'Mencari titik lokasi GPS perangkat... Pastikan izin lokasi aktif.';
+    gpsWatchId = navigator.geolocation.watchPosition(
+      function (pos) {
+        if (modeGuru === 'masuk'
+          && (document.getElementById('chkSakitGuru').checked || document.getElementById('chkIzinGuru').checked)) return;
+        guruLat = pos.coords.latitude;
+        guruLng = pos.coords.longitude;
+        var acc = Math.round(pos.coords.accuracy);
+        var maxRad = (APP_SETTING && APP_SETTING.radius_meter) || 100;
+        guruJarak = hitungJarakJS(APP_SETTING.latitude, APP_SETTING.longitude, guruLat, guruLng);
+
+        if (guruJarak <= maxRad) {
+          box.className = 'alert alert-success';
+          box.innerHTML = '<div><strong>GPS Valid:</strong> Dalam radius sekolah (' + guruJarak + ' m / batas ' + maxRad + ' m, akurasi ±' + acc + 'm).</div>';
+        } else {
+          box.className = 'alert alert-warning';
+          box.innerHTML = '<div><strong>Di Luar Radius:</strong> Jarak Anda ' + guruJarak + ' m dari sekolah (batas ' + maxRad + ' m, akurasi ±' + acc + 'm).</div>';
+        }
+        updateGuruBtnState();
+      },
+      function () {
+        box.className = 'alert alert-error';
+        box.textContent = 'Gagal membaca GPS. Aktifkan lokasi perangkat lalu muat ulang.';
+      },
+      { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 }
+    );
   }
 
   var NAV_ICONS = {
@@ -645,7 +699,7 @@
     document.getElementById('sideUserRole').textContent = CURRENT_USER.role + ' • ' + CURRENT_USER.username;
     document.getElementById('topbarTitle').textContent = VIEW_TITLES[activeView] || 'Dashboard';
 
-    var role = CURRENT_USER.role;
+    var role = String(CURRENT_USER.role || '').trim().toLowerCase();
     function navBtn(id, label) {
       return '<button type="button" class="nav-item nav-item-btn ' + (activeView === id ? 'active' : '') + '" onclick="navigate(\'' + id + '\')">' + NAV_ICONS[id] + '<span>' + label + '</span></button>';
     }
@@ -653,7 +707,7 @@
     var html = '<div class="nav-section-label">Menu Utama</div>';
     html += navBtn('dashboard', 'Dashboard');
     if (role === 'admin' || role === 'guru') html += navBtn('guru', 'Absen GPS & Selfie');
-    if (role === 'admin' || role === 'piket' || role === 'guru') html += navBtn('siswa', 'Scan Barcode Guru & Siswa');
+    if (role === 'admin') html += navBtn('siswa', 'Scan Barcode Guru & Siswa');
 
     html += '<div class="nav-section-label">Laporan &amp; Cetak</div>';
     html += navBtn('laporan-guru', 'Laporan Guru');
@@ -720,7 +774,8 @@
       sLogin.classList.remove('hidden');
       return;
     }
-    if (viewName === 'kehadiran-guru' && CURRENT_USER.role !== 'admin') viewName = 'dashboard';
+    var role = String(CURRENT_USER.role || '').trim().toLowerCase();
+    if ((viewName === 'kehadiran-guru' || viewName === 'siswa') && role !== 'admin') viewName = 'dashboard';
 
     shell.classList.remove('hidden');
     ['dashboard', 'siswa', 'guru', 'laporan-guru', 'laporan-siswa', 'rekap-kehadiran', 'kehadiran-guru', 'jadwal', 'admin', 'kartu', 'kartu-guru'].forEach(function (v) {
@@ -778,9 +833,9 @@
       '<span class="hero-chip">📚 TA: <strong>' + esc((APP_SETTING && APP_SETTING.tahun_ajaran) || '2026/2027') + '</strong></span>' +
       '<span class="hero-chip">🌐 Zona: <strong>' + esc((APP_SETTING && APP_SETTING.zona_waktu) || 'Asia/Jakarta') + '</strong></span>';
 
-    var role = CURRENT_USER.role;
+    var role = String(CURRENT_USER.role || '').trim().toLowerCase();
     var actBtns = [];
-    if (role === 'admin' || role === 'piket') actBtns.push('<button type="button" class="btn btn-white" onclick="navigate(\'siswa\')">📷 Scan Siswa</button>');
+    if (role === 'admin') actBtns.push('<button type="button" class="btn btn-white" onclick="navigate(\'siswa\')">📷 Scan Siswa</button>');
     if (role === 'admin' || role === 'guru') actBtns.push('<button type="button" class="btn btn-glass" onclick="navigate(\'guru\')">📍 Absen Guru</button>');
     document.getElementById('dashHeroActions').innerHTML = actBtns.join('');
 
@@ -1233,9 +1288,12 @@
   function updateGuruStatusControls() {
     var masuk = modeGuru === 'masuk';
     var izin = masuk && document.getElementById('chkIzinGuru').checked;
+    var sakit = masuk && document.getElementById('chkSakitGuru').checked;
     document.getElementById('wrapStatusGuru').classList.toggle('hidden', !masuk);
     document.getElementById('wrapKetDinas').classList.toggle('hidden', !document.getElementById('chkDinasLuar').checked);
-    document.getElementById('wrapKetIzinGuru').classList.toggle('hidden', !izin);
+    document.getElementById('wrapKetStatusGuru').classList.toggle('hidden', !(sakit || izin));
+    document.getElementById('badgeGuruRadiusWrap').classList.toggle('hidden', sakit || izin);
+    setGuruGpsEnabled(!(sakit || izin));
   }
 
   window.onSelectGuruAbsenChange = function () {
@@ -1265,13 +1323,14 @@
   function updateGuruBtnState() {
     var btn = document.getElementById('btnKirimAbsenGuru');
     var dinas = document.getElementById('chkDinasLuar').checked;
+    var sakit = modeGuru === 'masuk' && document.getElementById('chkSakitGuru').checked;
     var izin = modeGuru === 'masuk' && document.getElementById('chkIzinGuru').checked;
     var maxRad = (APP_SETTING && APP_SETTING.radius_meter) || 100;
     var fotoOk = guruKameraLiveSiap || (guruFallbackImg !== null);
     var keteranganOk = (!dinas || document.getElementById('inputKetDinas').value.trim() !== '')
-      && (!izin || document.getElementById('inputKetIzinGuru').value.trim() !== '');
+      && (!(sakit || izin) || document.getElementById('inputKetStatusGuru').value.trim() !== '');
     var dalamRadius = (guruJarak !== null && guruJarak <= maxRad);
-    btn.disabled = !(fotoOk && guruLat !== null && (dalamRadius || dinas) && keteranganOk);
+    btn.disabled = !(fotoOk && ((sakit || izin) || (guruLat !== null && (dalamRadius || dinas))) && keteranganOk);
   }
 
   function aktifkanFallbackCamGuru() {
@@ -1320,7 +1379,7 @@
     document.getElementById('infoAturanGuru').innerHTML =
       '<div>• Jadwal default guru: <strong style="color:var(--text-main);">' + esc(defJad ? defJad.nama_jadwal : 'Reguler') + '</strong>' + (slot ? (' (' + slot.hari + ': ' + (slot.aktif ? (slot.masuk + '–' + slot.pulang) : 'Libur') + ')') : '') + '.</div>' +
       '<div>• Jam masuk &amp; pulang otomatis mengikuti pengaturan harian jadwal masing-masing guru.</div>' +
-      '<div>• Radius geofencing: <strong style="color:var(--text-main);">' + ((APP_SETTING && APP_SETTING.radius_meter) || 100) + ' meter</strong> (divalidasi di server PostgreSQL).</div>' +
+      '<div>• Radius GPS ' + ((APP_SETTING && APP_SETTING.radius_meter) || 100) + ' meter berlaku untuk presensi biasa; Sakit/Izin tidak menggunakan GPS atau radius dan wajib disertai keterangan.</div>' +
       '<div>• Centang <strong>Dinas Luar</strong> bila sedang bertugas di luar sekolah.</div>';
 
     var sel = document.getElementById('selectGuruAbsen');
@@ -1348,32 +1407,7 @@
       aktifkanFallbackCamGuru();
     }
 
-    var boxGps = document.getElementById('boxGpsGuru');
-    if ('geolocation' in navigator) {
-      gpsWatchId = navigator.geolocation.watchPosition(
-        function (pos) {
-          guruLat = pos.coords.latitude;
-          guruLng = pos.coords.longitude;
-          var acc = Math.round(pos.coords.accuracy);
-          var maxRad = (APP_SETTING && APP_SETTING.radius_meter) || 100;
-          guruJarak = hitungJarakJS(APP_SETTING.latitude, APP_SETTING.longitude, guruLat, guruLng);
-
-          if (guruJarak <= maxRad) {
-            boxGps.className = 'alert alert-success';
-            boxGps.innerHTML = '<div><strong>GPS Valid:</strong> Dalam radius sekolah (' + guruJarak + ' m / batas ' + maxRad + ' m, akurasi ±' + acc + 'm).</div>';
-          } else {
-            boxGps.className = 'alert alert-warning';
-            boxGps.innerHTML = '<div><strong>Di Luar Radius:</strong> Jarak Anda ' + guruJarak + ' m dari sekolah (batas ' + maxRad + ' m, akurasi ±' + acc + 'm).</div>';
-          }
-          updateGuruBtnState();
-        },
-        function () {
-          boxGps.className = 'alert alert-error';
-          boxGps.textContent = 'Gagal membaca GPS. Aktifkan lokasi perangkat lalu muat ulang.';
-        },
-        { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 }
-      );
-    }
+    setGuruGpsEnabled(true);
   }
 
   // ==================== LAPORAN TERPISAH: GURU & SISWA ====================
@@ -3245,7 +3279,7 @@
           '</div>' +
         '</div>' +
         '<div class="idcard-foot">' +
-          '<span class="idcard-foot-note">https://smpn1wnsb-byte.github.io/qrcode/</span>' +
+          '<span class="idcard-foot-note">https://hd.smpn1wanasaba.my.id/presensi/</span>' +
           (showBc ? '<div class="idcard-bc-mini" data-token="' + esc(nip) + '"></div>' : '<span class="idcard-foot-note">shohibul_ahsan @2027</span>') +
         '</div>' +
       '</div>';
@@ -3417,7 +3451,7 @@
       updateGuruBtnState();
     });
 
-    ['inputKetDinas', 'inputKetIzinGuru'].forEach(function (id) {
+    ['inputKetDinas', 'inputKetStatusGuru'].forEach(function (id) {
       document.getElementById(id).addEventListener('input', updateGuruBtnState);
     });
 
@@ -3560,12 +3594,12 @@
       var dinas = document.getElementById('chkDinasLuar').checked;
       var sakit = modeGuru === 'masuk' && document.getElementById('chkSakitGuru').checked;
       var izin = modeGuru === 'masuk' && document.getElementById('chkIzinGuru').checked;
-      var keteranganIzin = document.getElementById('inputKetIzinGuru').value.trim();
+      var keteranganStatus = document.getElementById('inputKetStatusGuru').value.trim();
       var keteranganDinas = document.getElementById('inputKetDinas').value.trim();
       if (dinas && !keteranganDinas) return window.showToast('warning', 'Isi keterangan tugas untuk mode Dinas Luar.');
-      if (izin && !keteranganIzin) return window.showToast('warning', 'Isi keterangan untuk izin.');
+      if ((sakit || izin) && !keteranganStatus) return window.showToast('warning', 'Isi keterangan absensi untuk status Sakit/Izin.');
       var statusKhusus = sakit ? 'Sakit' : (izin ? 'Izin' : '');
-      var ket = dinas ? keteranganDinas : (izin ? keteranganIzin : (sakit ? 'Sakit' : ''));
+      var ket = dinas ? keteranganDinas : (statusKhusus ? keteranganStatus : '');
 
       var btn = document.getElementById('btnKirimAbsenGuru');
       var labelAsli = btn.textContent;
@@ -3593,7 +3627,9 @@
         ctx.font = 'bold 13px sans-serif';
         ctx.fillText(namaGuru + ' (' + modeGuru.toUpperCase() + ')', 10, tinggi - 26);
         ctx.font = '12px sans-serif';
-        ctx.fillText(new Date().toLocaleString('id-ID') + ' | ' + guruLat.toFixed(5) + ', ' + guruLng.toFixed(5) + ' (' + guruJarak + 'm)', 10, tinggi - 9);
+        var stampLokasi = statusKhusus ? statusKhusus + ' | ' + ket
+          : new Date().toLocaleString('id-ID') + ' | ' + guruLat.toFixed(5) + ', ' + guruLng.toFixed(5) + ' (' + guruJarak + 'm)';
+        ctx.fillText(stampLokasi, 10, tinggi - 9);
 
         var dataUrl = kanvas.toDataURL('image/jpeg', 0.76);
         var blob = await new Promise(function (resolve) { kanvas.toBlob(resolve, 'image/jpeg', 0.76); });
@@ -3602,8 +3638,8 @@
         var res = await sb.rpc('rpc_absen_guru', {
           p_guru_id: guruId,
           p_mode: modeGuru,
-          p_lat: guruLat,
-          p_lng: guruLng,
+          p_lat: statusKhusus ? null : guruLat,
+          p_lng: statusKhusus ? null : guruLng,
           p_foto_url: fotoUrl,
           p_dinas_luar: dinas,
           p_keterangan: ket,
