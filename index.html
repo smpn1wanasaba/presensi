@@ -36,7 +36,7 @@
           </div>
           <h2 style="font-size:22px; font-weight:800;">Pilih Database Absen Smart v2.0</h2>
           <p style="font-size:13.5px; color:var(--text-muted); margin-top:4px;">
-            Pilih Supabase untuk hosting/cloud atau MySQL XAMPP untuk penggunaan lokal.
+            Supabase digunakan secara default. Pilih MySQL XAMPP jika ingin memakai database lokal.
           </p>
         </div>
 
@@ -367,69 +367,16 @@
           </div>
         </section>
 
-        <!-- ==================== VIEW: SCAN BARCODE GURU ==================== -->
-        <section id="view-scan-guru" class="hidden">
-          <div class="grid-main-side">
-            <div class="card">
-              <div class="card-header">
-                <div>
-                  <div class="card-title">📷 Scan Barcode Guru</div>
-                  <div class="card-subtitle">Scan barcode kartu atau masukkan NIP/NIK guru untuk mencatat kehadiran</div>
-                </div>
-              </div>
-              <div class="mode-switch">
-                <button type="button" class="mode-btn active-masuk" id="btnScanGuruMasuk" onclick="setModeScanGuru('masuk')">🟢 Absen Masuk</button>
-                <button type="button" class="mode-btn" id="btnScanGuruPulang" onclick="setModeScanGuru('pulang')">🔵 Absen Pulang</button>
-              </div>
-              <div id="readerGuruBarcode" style="width:100%; border-radius:12px; overflow:hidden; margin-bottom:14px; border:1px solid var(--border);"></div>
-              <fieldset id="fieldsetStatusScanGuru" style="border:1px solid var(--border); border-radius:10px; padding:10px 12px; margin:0 0 12px;">
-                <legend style="font-size:12px; font-weight:700; color:var(--text-muted); padding:0 6px;">Status Guru</legend>
-                <div style="display:flex; flex-wrap:wrap; gap:14px;">
-                  <label style="display:flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" name="statusScanGuru" value="Hadir" checked> HADIR</label>
-                  <label style="display:flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" name="statusScanGuru" value="Sakit"> SAKIT</label>
-                  <label style="display:flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" name="statusScanGuru" value="Izin"> IZIN</label>
-                  <label style="display:flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" name="statusScanGuru" value="Alpa"> ALPA</label>
-                </div>
-              </fieldset>
-              <form id="formScanGuruManual" style="display:flex; gap:8px; margin-bottom:12px;">
-                <input type="text" id="inputBarcodeGuru" class="form-control" style="font-size:15px; padding:12px 14px;" placeholder="Scan USB Scanner atau ketik NIP/NIK lalu Enter..." autocomplete="off">
-                <button type="submit" class="btn btn-primary">Kirim</button>
-              </form>
-              <div id="notifScanGuru" class="hidden"></div>
-            </div>
-            <div class="card">
-              <div class="card-header">
-                <div>
-                  <div class="card-title">Log Scan Guru Hari Ini</div>
-                  <div class="card-subtitle">Pilih catatan yang akan dihapus; centang semua memilih baris yang ditampilkan.</div>
-                </div>
-                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                  <label style="display:flex; align-items:center; gap:6px; cursor:pointer; font-size:13px;">
-                    <input type="checkbox" id="selectAllScanGuru" onchange="pilihSemuaScanGuru(this.checked)"> Centang semua
-                  </label>
-                  <button type="button" class="btn btn-danger btn-sm" onclick="hapusScanGuruTerpilih()">🗑️ Hapus terpilih</button>
-                </div>
-              </div>
-              <div class="table-responsive" style="max-height:460px; overflow-y:auto;">
-                <table>
-                  <thead><tr><th>Pilih</th><th>Nama Guru</th><th>NIP/NIK</th><th>Masuk</th><th>Pulang</th><th>Status</th></tr></thead>
-                  <tbody id="tbodyScanGuruHariIni"></tbody>
-                </table>
-              </div>
-            </div>
-          </div>
-        </section>
-
         <!-- ==================== VIEW: SCAN BARCODE SISWA ==================== -->
         <section id="view-siswa" class="hidden">
           <div class="grid-main-side">
             <div class="card">
               <div class="card-header">
                 <div>
-                  <div class="card-title">📷 Kiosk Pemindai Kartu Siswa</div>
-                  <div class="card-subtitle">Otomatis mengikuti jadwal harian kelas + kirim notifikasi WA Fonnte ke orang tua</div>
+                  <div class="card-title">📷 Kiosk Scan QR Guru &amp; Siswa</div>
+                  <div class="card-subtitle">Pindai kartu guru (QR berisi NIP) atau siswa bergiliran. Mode masuk/pulang berlaku untuk keduanya; kehadiran guru tersimpan di laporan dan rekap guru.</div>
                 </div>
-                <span class="badge badge-success">Jadwal Harian + WA</span>
+                <span class="badge badge-success">Guru + Siswa</span>
               </div>
 
               <div class="mode-switch">
@@ -440,7 +387,7 @@
               <div id="reader" style="width:100%; border-radius:12px; overflow:hidden; margin-bottom:14px; border:1px solid var(--border);"></div>
 
               <form id="formScanManual" style="display:flex; gap:8px; margin-bottom:12px;">
-                <input type="text" id="inputBarcodeSiswa" class="form-control" style="font-size:15px; padding:12px 14px;" placeholder="Scan USB Scanner atau ketik NISN / Token lalu Enter..." autocomplete="off">
+                <input type="text" id="inputBarcodeSiswa" class="form-control" style="font-size:15px; padding:12px 14px;" placeholder="Scan barcode guru/siswa atau ketik NIP, NISN, atau token..." autocomplete="off">
                 <button type="submit" class="btn btn-primary">Kirim</button>
               </form>
 
@@ -484,9 +431,9 @@
 
               <div class="table-responsive" style="max-height:460px; overflow-y:auto;">
                 <table>
-                  <thead><tr><th>Pilih</th><th>Siswa</th><th>Jadwal</th><th>Masuk</th><th>Pulang</th><th>Status</th></tr></thead>
+                  <thead><tr><th>Pilih</th><th>Siswa</th><th>Jadwal</th><th>Masuk</th><th>Pulang</th><th>Status</th><th>Keterangan</th></tr></thead>
                   <tbody id="tbodyScanHariIni">
-                    <tr><td colspan="6" style="text-align:center; color:var(--text-muted); padding:24px;">Memuat data...</td></tr>
+                    <tr><td colspan="7" style="text-align:center; color:var(--text-muted); padding:24px;">Memuat data...</td></tr>
                   </tbody>
                 </table>
               </div>
@@ -527,9 +474,24 @@
                 <label for="chkDinasLuar" style="margin:0; cursor:pointer;">Sedang Dinas Luar (di luar radius sekolah)</label>
               </div>
 
+              <div id="wrapStatusGuru" class="form-group" style="display:flex; align-items:center; gap:16px; flex-wrap:wrap;">
+                <strong style="font-size:13px;">Keterangan Tidak Masuk:</strong>
+                <label style="display:flex; align-items:center; gap:6px; cursor:pointer; margin:0;">
+                  <input type="checkbox" id="chkSakitGuru" style="width:18px; height:18px;"> SAKIT
+                </label>
+                <label style="display:flex; align-items:center; gap:6px; cursor:pointer; margin:0;">
+                  <input type="checkbox" id="chkIzinGuru" style="width:18px; height:18px;"> IZIN
+                </label>
+              </div>
+
               <div class="form-group hidden" id="wrapKetDinas">
                 <label for="inputKetDinas">Keterangan Tugas / Lokasi Dinas Luar</label>
                 <input type="text" id="inputKetDinas" class="form-control" placeholder="Contoh: Rapat Dinas Pendidikan">
+              </div>
+
+              <div class="form-group hidden" id="wrapKetIzinGuru">
+                <label for="inputKetIzinGuru">Keterangan Izin</label>
+                <input type="text" id="inputKetIzinGuru" class="form-control" placeholder="Tuliskan alasan izin">
               </div>
 
               <div id="wrapLiveCamGuru" class="cam-frame">
@@ -591,6 +553,11 @@
                 <label style="display:block; font-size:12px; font-weight:600; margin-bottom:4px;">Filter Nama Guru</label>
                 <select id="lapGuruFilterId" class="form-control"><option value="">Semua Guru</option></select>
               </div>
+              <div>
+                <label for="lapGuruPagi" style="display:block; font-size:12px; font-weight:600; margin-bottom:4px;">Batas Masuk Pagi</label>
+                <input type="time" id="lapGuruPagi" class="form-control" value="07:00" step="60">
+              </div>
+              <button type="button" class="btn btn-primary" onclick="simpanBatasMasukPagi('guru')">💾 SAVE</button>
               <button type="button" class="btn btn-primary" onclick="loadLaporanGuru()">Terapkan Filter</button>
               <button type="button" class="btn btn-supa" onclick="exportLaporanCSV('guru')">⬇️ Ekspor CSV Guru</button>
               <button type="button" class="btn btn-outline" onclick="cetakLaporan('guru')">🖨️ Cetak / PDF Guru</button>
@@ -637,8 +604,9 @@
                     <th>Masuk</th>
                     <th>Pulang</th>
                     <th>Jarak &amp; Peta</th>
-                    <th>Status</th>
                     <th class="no-print">Foto Selfie</th>
+                    <th>Status</th>
+                    <th>Keterangan</th>
                   </tr>
                 </thead>
                 <tbody id="tbodyLapGuru"></tbody>
@@ -684,6 +652,7 @@
                 <label style="display:block; font-size:12px; font-weight:600; margin-bottom:4px;">Batas Masuk Pagi</label>
                 <input type="time" id="lapSiswaPagi" class="form-control" value="07:00" step="60">
               </div>
+              <button type="button" class="btn btn-primary" onclick="simpanBatasMasukPagi('siswa')">💾 SAVE</button>
               <button type="button" class="btn btn-primary" onclick="loadLaporanSiswa()">Terapkan Filter</button>
               <button type="button" class="btn btn-supa" onclick="exportLaporanCSV('siswa')">⬇️ Ekspor Excel Siswa</button>
               <button type="button" class="btn btn-outline" onclick="cetakLaporan('siswa')">🖨️ Cetak / PDF Siswa</button>
@@ -731,6 +700,7 @@
                     <th>Masuk</th>
                     <th>Pulang</th>
                     <th>Status</th>
+                    <th>Keterangan</th>
                   </tr>
                 </thead>
                 <tbody id="tbodyLapSiswa"></tbody>
@@ -774,10 +744,6 @@
                 <label style="display:block; font-size:12px; font-weight:600; margin-bottom:4px;">Pilih Kelas</label>
                 <select id="rekapKelas" class="form-control" onchange="loadRekapKehadiran()"><option value="">Semua Kelas</option></select>
               </div>
-              <div>
-                <label style="display:block; font-size:12px; font-weight:600; margin-bottom:4px;">Batas Masuk Pagi</label>
-                <input type="time" id="rekapPagi" class="form-control" value="07:00" onchange="loadRekapKehadiran()">
-              </div>
               <button type="button" class="btn btn-supa" onclick="downloadRekapExcel()">⬇️ Download</button>
             </div>
           </div>
@@ -811,10 +777,6 @@
               <div>
                 <label style="display:block; font-size:12px; font-weight:600; margin-bottom:4px;" for="kehadiranGuruBulan">Bulan</label>
                 <input type="month" id="kehadiranGuruBulan" class="form-control" onchange="loadKehadiranGuru()">
-              </div>
-              <div>
-                <label style="display:block; font-size:12px; font-weight:600; margin-bottom:4px;" for="kehadiranGuruPagi">Batas Masuk Pagi</label>
-                <input type="time" id="kehadiranGuruPagi" class="form-control" value="07:00" step="60" onchange="loadKehadiranGuru()">
               </div>
               <button type="button" class="btn btn-supa" onclick="downloadKehadiranGuruExcel()">⬇️ Download</button>
             </div>
