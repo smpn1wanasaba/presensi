@@ -492,8 +492,8 @@
     var lsKey = localStorage.getItem('absensi_supa_key') || '';
     var validCfgUrl = cfgUrl && cfgUrl.indexOf('GANTI-') === -1 ? cfgUrl : '';
     var validCfgKey = cfgKey && cfgKey.indexOf('GANTI-') === -1 ? cfgKey : '';
-    var url = validCfgUrl || lsUrl;
-    var key = validCfgKey || lsKey;
+    var url = lsUrl || validCfgUrl;
+    var key = lsKey || validCfgKey;
     return { url: url.trim(), key: key.trim() };
   }
 
@@ -501,17 +501,77 @@
     if (sessionDatabaseProvider === 'mysql' || sessionDatabaseProvider === 'supabase') {
       return sessionDatabaseProvider;
     }
-    var supabaseDefaultMigration = 'absensi_default_supabase_v1';
-    if (!localStorage.getItem(supabaseDefaultMigration)) {
-      localStorage.setItem('absensi_database_provider', 'supabase');
-      localStorage.setItem(supabaseDefaultMigration, '1');
+    var mysqlDefaultMigration = 'absensi_default_mysql_v1';
+    if (!localStorage.getItem(mysqlDefaultMigration)) {
+      localStorage.setItem('absensi_database_provider', 'mysql');
+      localStorage.setItem(mysqlDefaultMigration, '1');
     }
     var provider = localStorage.getItem('absensi_database_provider');
     if (provider !== 'mysql' && provider !== 'supabase') {
-      provider = 'supabase';
+      provider = 'mysql';
       localStorage.setItem('absensi_database_provider', provider);
     }
     return provider;
+  }
+
+  async function readDatabaseDefault(client, label, failures) {
+    try {
+      var res = await client.from('app_preferences')
+        .select('provider, updated_at')
+        .eq('id', 'database_default')
+        .maybeSingle();
+      if (res.error) throw new Error(res.error.message || 'Gagal membaca preferensi database.');
+      if (!res.data || (res.data.provider !== 'mysql' && res.data.provider !== 'supabase')) return null;
+      return { provider: res.data.provider, updatedAt: Date.parse(res.data.updated_at) || 0 };
+    } catch (err) {
+      failures.push(label + ': ' + (err && err.message ? err.message : String(err)));
+      return null;
+    }
+  }
+
+  async function restoreDatabaseDefault() {
+    if (localStorage.getItem('absensi_database_provider_default_enabled') === '1') return;
+
+    var failures = [];
+    var clients = [{
+      label: 'MySQL',
+      client: window.createMysqlClient(localStorage.getItem('absensi_mysql_api') || 'api/mysql.php')
+    }];
+    var creds = getSavedCredentials();
+    if (creds.url && creds.key && window.supabase) {
+      try {
+        clients.push({
+          label: 'Supabase',
+          client: window.supabase.createClient(creds.url, creds.key)
+        });
+      } catch (err) {
+        failures.push('Supabase: ' + (err && err.message ? err.message : String(err)));
+      }
+    }
+
+    var preferences = await Promise.all(clients.map(function (entry) {
+      return readDatabaseDefault(entry.client, entry.label, failures);
+    }));
+    var saved = preferences.filter(Boolean).sort(function (a, b) { return b.updatedAt - a.updatedAt; })[0];
+    if (saved) {
+      localStorage.setItem('absensi_database_provider', saved.provider);
+      localStorage.setItem('absensi_database_provider_default_enabled', '1');
+      document.getElementById('databaseProviderDefault').checked = true;
+    }
+    if (failures.length) {
+      var warning = saved
+        ? 'Preferensi ' + saved.provider + ' dipakai, tetapi database lain gagal diperiksa. '
+        : 'Preferensi default lintas perangkat tidak dapat dibaca. ';
+      window.showToast('warning', warning + failures.join(' • '), 'Preferensi Database');
+    }
+  }
+
+  async function saveDatabaseDefault(provider) {
+    var res = await sb.rpc('rpc_save_database_default', { p_provider: provider });
+    if (res.error) throw new Error(res.error.message || 'Gagal menyimpan preferensi database.');
+    if (!res.data || res.data.status !== 'success') {
+      throw new Error((res.data && res.data.message) || 'Database tidak mengonfirmasi penyimpanan preferensi.');
+    }
   }
 
   function updateDatabaseProviderStatus() {
@@ -735,6 +795,9 @@
       sb.from('jadwal').select('*').order('id', { ascending: true }),
       sb.from('kelas_jadwal').select('*').order('kelas', { ascending: true })
     ]);
+    if (resSet.error) throw new Error(resSet.error.message || 'Gagal membaca pengaturan sekolah.');
+    if (resJad.error) throw new Error(resJad.error.message || 'Gagal membaca jadwal.');
+    if (resKJ.error) throw new Error(resKJ.error.message || 'Gagal membaca jadwal kelas.');
     if (resSet.data) {
       APP_SETTING = resSet.data;
       MORNING_CUTOFF = String(APP_SETTING.batas_masuk_pagi || '07:00').slice(0, 5);
@@ -3279,7 +3342,7 @@
           '</div>' +
         '</div>' +
         '<div class="idcard-foot">' +
-          '<span class="idcard-foot-note">https://smpn1wnsb-byte.github.io/qrcode/</span>' +
+          '<span class="idcard-foot-note">https://hd.smpn1wanasaba.my.id/presensi/</span>' +
           (showBc ? '<div class="idcard-bc-mini" data-token="' + esc(nip) + '"></div>' : '<span class="idcard-foot-note">shohibul_ahsan @2027</span>') +
         '</div>' +
       '</div>';
@@ -3319,6 +3382,8 @@
         if (mysqlApiUrl) mysqlApiUrl.value = localStorage.getItem('absensi_mysql_api') || 'api/mysql.php';
       }
       fillDatabaseSetupFields();
+      document.getElementById('databaseProviderDefault').checked =
+        localStorage.getItem('absensi_database_provider_default_enabled') === '1';
       providerSelect.addEventListener('change', function () {
         toggleProviderFields();
         fillDatabaseSetupFields();
@@ -3342,30 +3407,60 @@
 
     document.getElementById('formDatabaseSetup').addEventListener('submit', async function (e) {
       e.preventDefault();
+      var btn = this.querySelector('button[type="submit"]');
+      var setupAlert = document.getElementById('databaseSetupAlert');
+      var labelAsli = btn.textContent;
       var provider = document.getElementById('databaseProvider').value;
-      var previousProvider = getDatabaseProvider();
-      if (previousProvider !== provider) {
-        localStorage.removeItem('absensi_supa_user');
-        CURRENT_USER = null;
-      }
-      var rememberProvider = document.getElementById('databaseProviderDefault').checked;
-      if (rememberProvider) {
-        sessionDatabaseProvider = null;
-        localStorage.setItem('absensi_database_provider', provider);
-      } else {
+      var connectionStep = 'membuat koneksi';
+      btn.disabled = true;
+      btn.textContent = 'Menghubungkan...';
+      setupAlert.classList.add('hidden');
+      try {
+        var previousProvider = getDatabaseProvider();
+        if (previousProvider !== provider) {
+          localStorage.removeItem('absensi_supa_user');
+          CURRENT_USER = null;
+        }
+        var rememberProvider = document.getElementById('databaseProviderDefault').checked;
         sessionDatabaseProvider = provider;
-      }
-      updateDatabaseProviderStatus();
-      if (provider === 'mysql') {
-        localStorage.setItem('absensi_mysql_api', document.getElementById('mysqlApiUrl').value.trim() || 'api/mysql.php');
-      } else {
-        localStorage.setItem('absensi_supa_url', document.getElementById('setupUrl').value.trim());
-        localStorage.setItem('absensi_supa_key', document.getElementById('setupKey').value.trim());
-      }
-      if (initSupabaseClient()) {
+        updateDatabaseProviderStatus();
+        if (provider === 'mysql') {
+          localStorage.setItem('absensi_mysql_api', document.getElementById('mysqlApiUrl').value.trim() || 'api/mysql.php');
+        } else {
+          localStorage.setItem('absensi_supa_url', document.getElementById('setupUrl').value.trim());
+          localStorage.setItem('absensi_supa_key', document.getElementById('setupKey').value.trim());
+        }
+        if (!initSupabaseClient()) {
+          throw new Error('URL dan anon key Supabase wajib diisi.');
+        }
+        connectionStep = 'memuat pengaturan dan jadwal';
         await loadSettingAndSchedules();
+        if (rememberProvider) {
+          connectionStep = 'menyimpan pilihan default di database ' + provider;
+          await saveDatabaseDefault(provider);
+        }
+        if (rememberProvider) {
+          localStorage.setItem('absensi_database_provider', provider);
+          localStorage.setItem('absensi_database_provider_default_enabled', '1');
+          sessionDatabaseProvider = null;
+        } else {
+          localStorage.removeItem('absensi_database_provider_default_enabled');
+        }
         window.showToast('success', 'Koneksi ' + (provider === 'mysql' ? 'MySQL' : 'Supabase') + ' berhasil disimpan.', 'Terhubung');
         navigate('login');
+      } catch (err) {
+        var detail = err && err.message ? err.message : String(err);
+        setupAlert.textContent = 'Gagal ' + connectionStep + ' (' + (provider === 'mysql' ? 'MySQL' : 'Supabase') + '): ' + detail
+          + (provider === 'mysql'
+            ? ' Periksa MySQL XAMPP, database absen_smart, dan URL API.'
+            : (detail.indexOf('fetch') !== -1
+              ? ' Periksa URL Project Supabase, anon key, akses internet, dan apakah endpoint Supabase dapat dijangkau.'
+              : ''));
+        setupAlert.classList.remove('hidden');
+        window.showToast('error', setupAlert.textContent, 'Koneksi Gagal');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = labelAsli;
       }
     });
 
@@ -4051,13 +4146,25 @@
     startClocks();
     bindEvents();
 
+    await restoreDatabaseDefault();
+    updateDatabaseProviderStatus();
+    var providerSelect = document.getElementById('databaseProvider');
+    if (providerSelect) {
+      providerSelect.value = getDatabaseProvider();
+      providerSelect.dispatchEvent(new Event('change'));
+    }
+
     if (!initSupabaseClient()) {
       navigate('setup');
       return;
     }
     refreshScanSoundStatus();
 
-    try { await loadSettingAndSchedules(); } catch (e) {}
+    try {
+      await loadSettingAndSchedules();
+    } catch (err) {
+      window.showToast('error', 'Gagal memuat database: ' + (err.message || err), 'Koneksi Database');
+    }
 
     var savedUser = localStorage.getItem('absensi_supa_user');
     if (savedUser) {
