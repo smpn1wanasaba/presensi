@@ -3245,7 +3245,7 @@
           '</div>' +
         '</div>' +
         '<div class="idcard-foot">' +
-          '<span class="idcard-foot-note">Kartu Absen Guru</span>' +
+          '<span class="idcard-foot-note">https://smpn1wnsb-byte.github.io/qrcode/</span>' +
           (showBc ? '<div class="idcard-bc-mini" data-token="' + esc(nip) + '"></div>' : '<span class="idcard-foot-note">shohibul_ahsan @2027</span>') +
         '</div>' +
       '</div>';
